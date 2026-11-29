@@ -19,9 +19,15 @@ Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspbe
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
 
-Die Übernahme prüft unter [Windows](docs/adr/0006-adopt-windows-broker.md) und auf dem [Raspberry Pi](docs/adr/0007-adopt-raspberry-pi-broker.md) den vorhandenen Dienst und überträgt die Laufzeit und MQTT-Daten in den verwalteten Instanzordner. Danach verwendet die Instanz den bestehenden Wartungsablauf.
+Die Übernahme überträgt die Laufzeit und MQTT-Daten in den verwalteten Instanzordner. Sie unterstützt einen [Windows-Dienst](docs/adr/0006-adopt-windows-broker.md), einen [Raspberry-Pi-Paketdienst](docs/adr/0007-adopt-raspberry-pi-broker.md) und eine [portable SymOS-Installation](docs/adr/0008-adopt-symos-broker.md). Danach verwendet die Instanz den bestehenden Wartungsablauf.
 
 `php tests/run.php --symbox` prüft auf ARM64-Linux dieselben Abläufe über die Plattformkennung `SymBox`.
+
+### Übernahme einer portablen SymOS-Installation
+
+Die Übernahme wurde in einer isolierten Debian-Bookworm-ARM64-VM mit Symcon 9.0-830 geprüft. Die Testkopie verwendete die Plattformkennung `SymBox` für die Modulauswahl. Mosquitto 2.1.2 wurde am bisherigen Port übernommen. Konfiguration, Passwortdatei und Datenbank der Quelle blieben bytegleich. Bei belegtem Port lief der ursprüngliche Broker weiter. Ein absichtlich defektes Passwortdatei-Plugin führte zum Rückbau der unvollständigen verwalteten Kopie.
+
+Vor und nach dem Update von 2.1.2 auf 2.1.4 wurde ein Symcon-Vollbackup in einen leeren Datenordner entpackt. Die Quelldateien lagen zu diesem Zeitpunkt außerhalb des Symcon-Datenordners. Die wiederhergestellten Einstellungen, Zugangsdaten, Übernahmedaten und die MQTT-Datenbank waren bytegleich. Der Broker startete in beiden Fällen automatisch und lieferte die Retain-Nachricht aus. Nach dem zweiten Restore lieferte er auch eine vor der Übernahme für eine persistente Sitzung gespeicherte QoS-1-Nachricht aus. Der Test auf einer echten SymBox einschließlich der SymOS-Backup-Oberfläche steht aus.
 
 ### Übernahme eines vorhandenen Raspberry-Pi-Brokers
 

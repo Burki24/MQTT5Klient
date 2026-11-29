@@ -9,11 +9,13 @@ use Throwable;
 
 require_once __DIR__ . '/Broker.php';
 require_once __DIR__ . '/RaspberryPiAdoptionConfiguration.php';
+require_once __DIR__ . '/SymOsAdoptionSource.php';
 
 final class LinuxBroker extends Broker
 {
     private const SYSTEMD_UNIT = 'mosquitto.service';
     private const DISTRIBUTION_TOOLS = ['usr/sbin/mosquitto', 'usr/bin/mosquitto_passwd'];
+    private const PORTABLE_DIRECTORIES = ['', 'lib', 'usr', 'usr/bin', 'usr/lib', 'usr/sbin', 'usr/share', 'usr/share/licenses', 'usr/share/licenses/mosquitto'];
 
     // The first two layers of the official eclipse-mosquitto:2.1.4-alpine image for each architecture.
     private const PACKAGES = [
@@ -54,7 +56,7 @@ final class LinuxBroker extends Broker
         string $bridges = '[]',
         #[\SensitiveParameter]
         string $bridgeCredentials = '{}',
-        private readonly bool $raspberryPi = false
+        private readonly string $platform = ''
     ) {
         parent::__construct($directory, $bridges, $bridgeCredentials);
     }
@@ -75,13 +77,21 @@ final class LinuxBroker extends Broker
 
     public function supportsAdoption(): bool
     {
-        return $this->raspberryPi;
+        return in_array($this->platform, ['Raspberry Pi', 'SymBox'], true);
     }
 
-    public function inspectAdoption(): array
+    public function adoptsPortableBroker(): bool
+    {
+        return $this->platform === 'SymBox';
+    }
+
+    public function inspectAdoption(string $sourceName = ''): array
     {
         if (!$this->adoptionAvailable()) {
             throw new RuntimeException('Adoption requires a fresh Mosquitto Broker instance.');
+        }
+        if ($this->adoptsPortableBroker()) {
+            return SymOsAdoptionSource::inspect(dirname($this->directory, 2), $sourceName, $this->serviceUid());
         }
         if (!$this->supportsAdoption() || !$this->runsAsRoot()) {
             throw new RuntimeException('Raspberry Pi broker adoption requires a Symcon service running as root.');
@@ -121,8 +131,12 @@ final class LinuxBroker extends Broker
         return $source;
     }
 
-    public function adopt(string $token, int $port, bool $allowLan, bool $autoStart): void
+    public function adopt(string $token, int $port, bool $allowLan, bool $autoStart, string $sourceName = ''): void
     {
+        if ($this->adoptsPortableBroker()) {
+            $this->adoptSymOs($token, $port, $allowLan, $sourceName);
+            return;
+        }
         $source = $this->inspectAdoption();
         if (!hash_equals($source['token'], $token)) {
             throw new RuntimeException('The Raspberry Pi service has changed. Check it again before adopting it.');
@@ -205,6 +219,14 @@ final class LinuxBroker extends Broker
             return;
         }
         $pending = $this->directory . '/adoption-pending.json';
+        if ($this->adoptsPortableBroker()) {
+            if (is_link($pending)) {
+                throw new RuntimeException('The SymOS broker source is missing or has unsafe permissions.');
+            }
+            $this->stop();
+            $this->removeAdoptionFiles($pending);
+            return;
+        }
         try {
             if (is_link($pending)) {
                 throw new RuntimeException('An unexpected adoption file was found.');
@@ -222,16 +244,7 @@ final class LinuxBroker extends Broker
             if ($source['running']) {
                 $this->systemctl(['start', self::SYSTEMD_UNIT]);
             }
-            foreach ([$this->directory . '/credentials', $this->directory . '/mosquitto.conf', $this->persistenceFile(), $this->persistenceFile() . '.new'] as $path) {
-                if ((file_exists($path) || is_link($path)) && !@unlink($path)) {
-                    throw new RuntimeException('The imported files could not be removed.');
-                }
-            }
-            $this->removeWorkDirectory($this->directory . '/' . $this->runtimeName());
-            $this->removeWorkDirectory($this->directory . '/adoption-files');
-            if ($this->hasRuntime() || !@unlink($pending)) {
-                throw new RuntimeException('The imported files could not be removed.');
-            }
+            $this->removeAdoptionFiles($pending);
         } catch (Throwable $error) {
             throw new RuntimeException('The previous Raspberry Pi broker could not be restored after adoption.', 0, $error);
         }
@@ -341,11 +354,7 @@ final class LinuxBroker extends Broker
         }
 
         // Only the service account can replace installed code. The broker needs read access after dropping root.
-        foreach (['', 'lib', 'usr', 'usr/bin', 'usr/lib', 'usr/sbin', 'usr/share', 'usr/share/licenses', 'usr/share/licenses/mosquitto'] as $part) {
-            if (!@chmod($runtime . '/' . $part, 0755)) {
-                throw new RuntimeException('The broker files could not be installed.');
-            }
-        }
+        $this->preparePortableDirectories($runtime);
         foreach ($this->runtimeFiles() as $file) {
             $path = $runtime . '/' . $file;
             $executable = str_starts_with($file, 'lib/ld-musl-') || str_starts_with($file, 'usr/bin/') || str_starts_with($file, 'usr/sbin/');
@@ -373,7 +382,7 @@ final class LinuxBroker extends Broker
     protected function passwordConfiguration(): string
     {
         $runtime = $this->directory . '/' . $this->runtimeName();
-        if (is_file($runtime . '/distribution') || is_file($this->directory . '/adopted.json')) {
+        if (is_file($runtime . '/distribution') || (!$this->adoptsPortableBroker() && is_file($this->directory . '/adopted.json'))) {
             // The distribution broker needs password_file, which the managed 2.1 runtime also accepts.
             return "password_file credentials\n";
         }
@@ -440,6 +449,81 @@ SH,
         throw new RuntimeException('Mosquitto did not open its MQTT listener.');
     }
 
+    private function adoptSymOs(string $token, int $port, bool $allowLan, string $sourceName): void
+    {
+        $source = $this->inspectAdoption($sourceName);
+        if (!hash_equals($source['token'], $token)) {
+            throw new RuntimeException('The SymOS broker source has changed. Check it again before adopting it.');
+        }
+        if ($port !== $source['port'] || $allowLan !== $source['allowLan']) {
+            throw new RuntimeException('Save the detected port and network access before adopting the SymOS broker.');
+        }
+        $this->checkPort($port, $allowLan);
+        if (!is_dir($this->directory)) {
+            $this->makeDirectory($this->directory);
+        }
+        $this->prepareDirectory();
+        $stage = $this->directory . '/adoption-files';
+        $pending = $this->directory . '/adoption-pending.json';
+        $this->removeWorkDirectory($stage);
+        $this->makeDirectory($stage);
+        try {
+            foreach ($source['runtimeFiles'] as $file => $entry) {
+                $path = "$stage/$file";
+                if (!is_dir(dirname($path))) {
+                    $this->makeDirectory(dirname($path));
+                }
+                $executable = in_array($file, ['lib/ld-musl-aarch64.so.1', ...self::DISTRIBUTION_TOOLS], true);
+                $this->copyAdoptedFile($entry['path'], $path, $executable ? 0755 : 0644, $entry['hash']);
+            }
+            $this->preparePortableDirectories($stage);
+            $help = $this->run([...$this->brokerCommand($stage), '-h'], 10, true, '', 'The portable SymOS broker could not be started.');
+            if (preg_match('/^mosquitto version ' . preg_quote($source['version'], '/') . '(?:\s|$)/m', $help) !== 1) {
+                throw new RuntimeException('The portable SymOS broker version does not match the source.');
+            }
+            $this->writeFile($stage . '/version', $source['version']);
+            $this->writeFile($pending, json_encode(['source' => $sourceName, 'version' => $source['version']], JSON_THROW_ON_ERROR));
+            $this->copyAdoptedFile($source['database'], $this->persistenceFile(), 0600, $source['databaseHash']);
+            if ($source['credentials'] !== null) {
+                $this->copyAdoptedFile($source['credentials'], $this->directory . '/credentials', 0600, $source['credentialsHash']);
+            }
+            if (!@rename($stage, $this->directory . '/' . $this->runtimeName())) {
+                throw new RuntimeException('The SymOS broker files could not be imported.');
+            }
+            $this->start($port, $allowLan);
+            $expected = $source['credentials'] === null
+                ? 'MQTT connection successful.'
+                : 'The MQTT port is reachable, but the broker rejected the login.';
+            if ($this->testConnection('', '') !== $expected) {
+                throw new RuntimeException('The imported broker did not pass its MQTT connection test.');
+            }
+            if (!@rename($pending, $this->directory . '/adopted.json')) {
+                throw new RuntimeException('The SymOS broker adoption could not be finalized.');
+            }
+        } catch (Throwable $error) {
+            if ($this->hasPendingAdoption()) {
+                $this->recoverAdoption();
+            }
+            throw $error;
+        } finally {
+            $this->removeWorkDirectory($stage);
+        }
+    }
+
+    private function removeAdoptionFiles(string $pending): void
+    {
+        foreach ([$this->directory . '/credentials', $this->directory . '/mosquitto.conf', $this->persistenceFile(), $this->persistenceFile() . '.new'] as $path) {
+            if ((file_exists($path) || is_link($path)) && !@unlink($path)) {
+                throw new RuntimeException('The imported files could not be removed.');
+            }
+        }
+        $this->removeWorkDirectory($this->directory . '/' . $this->runtimeName());
+        $this->removeWorkDirectory($this->directory . '/adoption-files');
+        if ($this->hasRuntime() || !@unlink($pending)) {
+            throw new RuntimeException('The imported files could not be removed.');
+        }
+    }
+
     private function sourceService(): array
     {
         $output = $this->systemctl([
@@ -499,10 +583,22 @@ SH,
         }
     }
 
-    private function copyAdoptedFile(string $source, string $destination, int $mode): void
+    private function copyAdoptedFile(string $source, string $destination, int $mode, ?string $expectedHash = null): void
     {
-        if (realpath($source) !== $source || !is_file($source) || !@copy($source, $destination) || !@chmod($destination, $mode)) {
-            throw new RuntimeException('The Raspberry Pi broker files could not be imported.');
+        if (realpath($source) !== $source || !is_file($source) || !@copy($source, $destination) || !@chmod($destination, $mode)
+            || ($expectedHash !== null && @hash_file('sha256', $destination) !== $expectedHash)) {
+            throw new RuntimeException($this->adoptsPortableBroker()
+                ? 'The SymOS broker files could not be imported.'
+                : 'The Raspberry Pi broker files could not be imported.');
+        }
+    }
+
+    private function preparePortableDirectories(string $runtime): void
+    {
+        foreach (self::PORTABLE_DIRECTORIES as $part) {
+            if (!@chmod($runtime . '/' . $part, 0755)) {
+                throw new RuntimeException('The broker files could not be installed.');
+            }
         }
     }
 
@@ -565,10 +661,15 @@ SH,
 
     private function runsAsRoot(): bool
     {
+        return $this->serviceUid() === 0;
+    }
+
+    private function serviceUid(): int
+    {
         $status = @file_get_contents('/proc/self/status');
         if (!is_string($status) || preg_match('/^Uid:\s+\d+\s+(\d+)/m', $status, $matches) !== 1) {
             throw new RuntimeException('The Linux service identity could not be determined.');
         }
-        return $matches[1] === '0';
+        return (int) $matches[1];
     }
 }

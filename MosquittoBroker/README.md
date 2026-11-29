@@ -40,6 +40,34 @@ Die Instanz kopiert die vorhandenen Broker-Programme, die Passwort-Hashdatei und
 
 Ein Symcon-Vollbackup enthält die übernommenen Programme und Daten. Bis zum ersten Update über die Library benötigt der Broker weiterhin die Systembibliotheken des installierten Raspberry-Pi-OS-Pakets. **Mosquitto aktualisieren** wechselt auf die geprüfte Laufzeit der Library. Bei aktiviertem Autostart startet der Broker auch nach dem Einspielen des Vollbackups.
 
+## Vorhandenen SymOS-Broker übernehmen
+
+Unter SymOS unterstützt die Übernahme eine eigenständig eingerichtete, vertrauenswürdige **Mosquitto‑2.1-Laufzeit für ARM64**. Stoppe den bisherigen Broker geordnet, damit er seine MQTT-Datenbank schreibt, und schalte den bisherigen Autostart aus. Die Quelldateien und ihre Laufzeit bleiben als Rückfall erhalten.
+
+Lege die Dateien unter `MosquittoImport/<Ordnername>` im Symcon-Datenverzeichnis ab. `Broker` ist der Standardname. Der Symcon-Dienst muss Eigentümer des Quellordners, der Laufzeit und der Konfigurationsdatei sein. Schreibrechte für andere Konten sind für diese Dateien und Ordner auszuschließen.
+
+```text
+MosquittoImport/Broker/
+  mosquitto.conf
+  credentials
+  data/mosquitto.db
+  runtime-arm64/
+    version
+    lib/ld-musl-aarch64.so.1
+    usr/bin/mosquitto_passwd
+    usr/sbin/mosquitto
+    usr/lib/
+    usr/share/licenses/mosquitto/
+```
+
+Die Datei `version` enthält die genaue Mosquitto-Version, zum Beispiel `2.1.2`. Die Laufzeit enthält ihre vollständigen Bibliotheken und Lizenztexte. Die Konfiguration braucht einen IPv4-MQTT-Listener auf `127.0.0.1` oder `0.0.0.0` und aktivierte Datei-Persistenz mit `persistence_location data/`. Für die Anmeldung kann sie eine relative Passwortdatei wie `credentials` oder das Standard-Passwortdatei-Plugin aus der Laufzeit verwenden. Weitere Listener, TLS und abweichende Plugins werden bei der Prüfung gemeldet.
+
+1. Lege eine neue Instanz **Mosquitto Broker** an, speichere unter **Vorhandenen SymOS-Broker übernehmen** den Quellordner und klicke auf **SymOS-Broker prüfen**.
+2. Speichere den erkannten Port und LAN-Zugriff. Lege in Symcon fest, ob der übernommene Broker automatisch starten soll.
+3. Wähle **Mosquitto übernehmen und starten** und bestätige, dass der bisherige Broker samt Autostart ausgeschaltet ist.
+
+Anschließend verwaltet die Instanz ihre eigenen Kopien der Programme, der Passwortdatei und der Datenbank. Ein freier Port ist Voraussetzung für den Wechsel. Bei einem Fehlschlag räumt das Modul die unvollständige Kopie auf. **Mosquitto aktualisieren** nutzt anschließend die geprüfte Laufzeit der Library. Das Symcon-Vollbackup enthält die verwaltete Laufzeit, Einstellungen und Daten. Bei aktiviertem Autostart startet der Broker wieder aus dem eingespielten Instanzordner.
+
 ## Betrieb
 
 - Die Betriebsübersicht zeigt die installierte Mosquitto-Version, die gespeicherte Autostart-Einstellung und die aktiven Anschlussdaten.

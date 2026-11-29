@@ -31,6 +31,7 @@ class MosquittoBroker extends IPSModuleStrict
         $this->RegisterPropertyBoolean('AllowLan', false);
         $this->RegisterPropertyBoolean('AutoStart', false);
         $this->RegisterPropertyString('Bridges', '[]');
+        $this->RegisterPropertyString('SymOSImportFolder', 'Broker');
         $this->RegisterAttributeString('BridgeCredentials', '{}');
         $this->RegisterAttributeBoolean('StartAfterInstall', false);
         $this->RegisterAttributeString('MaintenanceAction', '');
@@ -71,7 +72,18 @@ class MosquittoBroker extends IPSModuleStrict
                     $field['visible'] = $adoption !== null && $adoption->adoptionAvailable();
                     $field['items'][1]['caption'] = $this->GetBuffer('AdoptionPreview');
                     $field['items'][2]['enabled'] = $this->GetBuffer('AdoptionToken') !== '';
-                    if ($adoption instanceof LinuxBroker) {
+                    if ($adoption instanceof LinuxBroker && $adoption->adoptsPortableBroker()) {
+                        $field['caption'] = 'Adopt existing SymOS broker';
+                        $field['items'][0]['caption'] = 'Check the SymOS broker source';
+                        $field['items'][0]['onClick'] = 'IPS_RequestAction($id, \'InspectSymOsBroker\', $SymOSImportFolder);';
+                        $field['items'][2]['popup']['caption'] = $field['caption'];
+                        $field['items'][2]['popup']['items'][0]['caption'] = 'The old broker is stopped and its original autostart is disabled.';
+                        $field['items'][2]['popup']['buttons'][0]['onClick'] = 'IPS_RequestAction($id, \'AdoptSymOsBroker\', $AdoptionConfirmed);';
+                        array_unshift($field['items'], [
+                            'type'    => 'ValidationTextBox', 'name' => 'SymOSImportFolder',
+                            'caption' => 'Source folder under MosquittoImport'
+                        ]);
+                    } elseif ($adoption instanceof LinuxBroker) {
                         $field['caption'] = 'Adopt existing Raspberry Pi broker';
                         $field['items'][0]['caption'] = 'Check Raspberry Pi Mosquitto service';
                         $field['items'][0]['onClick'] = 'IPS_RequestAction($id, \'InspectRaspberryPiBroker\', 0);';
@@ -163,18 +175,30 @@ class MosquittoBroker extends IPSModuleStrict
             switch ($Ident) {
                 case 'InspectWindowsBroker':
                 case 'InspectRaspberryPiBroker':
+                case 'InspectSymOsBroker':
                     if ($adoption === null) {
-                        throw new RuntimeException('Broker adoption is available on Windows x64 and Raspberry Pi.');
+                        throw new RuntimeException('Broker adoption is unavailable on this platform.');
                     }
                     $this->SetBuffer('AdoptionToken', '');
                     $this->UpdateFormField('AdoptButton', 'enabled', false);
-                    $source = $adoption->inspectAdoption();
+                    $sourceName = $this->ReadPropertyString('SymOSImportFolder');
+                    $portable = $adoption instanceof LinuxBroker && $adoption->adoptsPortableBroker();
+                    if ($portable && $Value !== $sourceName) {
+                        throw new RuntimeException('Save the SymOS source folder before checking it.');
+                    }
+                    $source = $adoption instanceof LinuxBroker ? $adoption->inspectAdoption($sourceName) : $adoption->inspectAdoption();
                     $autoStart = $source['mode'] === 'Auto';
-                    $preview = sprintf(
+                    $lan = $this->Translate($source['allowLan'] ? 'LAN access on' : 'LAN access off');
+                    $preview = $portable ? sprintf(
+                        $this->Translate('Mosquitto %s · Port %d · %s. Save the port and network access, then confirm adoption.'),
+                        $source['version'],
+                        $source['port'],
+                        $lan
+                    ) : sprintf(
                         $this->Translate('Mosquitto %s · Port %d · %s · %s. Save these settings in this instance, then confirm adoption.'),
                         $source['version'],
                         $source['port'],
-                        $this->Translate($source['allowLan'] ? 'LAN access on' : 'LAN access off'),
+                        $lan,
                         $this->Translate($autoStart ? 'Autostart on' : 'Autostart off')
                     );
                     $this->SetBuffer('AdoptionToken', $source['token']);
@@ -185,6 +209,7 @@ class MosquittoBroker extends IPSModuleStrict
 
                 case 'AdoptWindowsBroker':
                 case 'AdoptRaspberryPiBroker':
+                case 'AdoptSymOsBroker':
                     if ($adoption === null || !$adoption->adoptionAvailable()) {
                         throw new RuntimeException('Adoption requires a fresh Mosquitto Broker instance.');
                     }
@@ -271,17 +296,16 @@ class MosquittoBroker extends IPSModuleStrict
                     $this->SetTimerInterval('Maintenance', 0);
                     $operation = $this->ReadAttributeString('MaintenanceAction');
                     $this->WriteAttributeString('MaintenanceAction', '');
-                    if (in_array($operation, ['AdoptWindowsBroker', 'AdoptRaspberryPiBroker'], true) && $adoption !== null) {
+                    if (in_array($operation, ['AdoptWindowsBroker', 'AdoptRaspberryPiBroker', 'AdoptSymOsBroker'], true) && $adoption !== null) {
                         $token = $this->GetBuffer('AdoptionToken');
                         $this->SetBuffer('AdoptionToken', '');
                         $this->SetBuffer('AdoptionPreview', '');
                         $this->UpdateFormField('AdoptButton', 'enabled', false);
-                        $this->withServiceAdoptionLock(fn () => $adoption->adopt(
-                            $token,
-                            $this->ReadPropertyInteger('Port'),
-                            $this->ReadPropertyBoolean('AllowLan'),
-                            $this->ReadPropertyBoolean('AutoStart')
-                        ));
+                        $settings = [$token, $this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'), $this->ReadPropertyBoolean('AutoStart')];
+                        if ($adoption instanceof LinuxBroker) {
+                            $settings[] = $this->ReadPropertyString('SymOSImportFolder');
+                        }
+                        $this->withServiceAdoptionLock(fn () => $adoption->adopt(...$settings));
                         break;
                     }
                     if (!in_array($operation, ['Repair', 'Update'], true)) {
@@ -361,7 +385,7 @@ class MosquittoBroker extends IPSModuleStrict
             $this->updateStatus($broker, $Ident === 'CheckBroker');
         } catch (Throwable $error) {
             $message = $this->operationMessage($error);
-            if (in_array($Ident, ['InspectWindowsBroker', 'InspectRaspberryPiBroker'], true)) {
+            if (in_array($Ident, ['InspectWindowsBroker', 'InspectRaspberryPiBroker', 'InspectSymOsBroker'], true)) {
                 $this->SetBuffer('AdoptionPreview', $message);
                 $this->UpdateFormField('AdoptionPreview', 'caption', $message);
                 return;
@@ -400,7 +424,7 @@ class MosquittoBroker extends IPSModuleStrict
         if (PHP_OS_FAMILY === 'Linux') {
             [$platform, $architecture] = $this->linuxTarget();
             if (LinuxBroker::isSupported($platform, $architecture)) {
-                return new LinuxBroker($directory, $architecture, $bridges, $credentials, $platform === 'Raspberry Pi');
+                return new LinuxBroker($directory, $architecture, $bridges, $credentials, $platform);
             }
         }
         return null;
@@ -546,6 +570,7 @@ class MosquittoBroker extends IPSModuleStrict
             'Update'                                   => 'Update Mosquitto',
             'AdoptWindowsBroker'                       => 'Adopt existing Windows broker',
             'AdoptRaspberryPiBroker'                   => 'Adopt existing Raspberry Pi broker',
+            'AdoptSymOsBroker'                         => 'Adopt existing SymOS broker',
             'SaveCredentials'                          => 'Save credentials',
             'Configuration'                            => 'Configuration',
             default                                    => 'Broker status'

@@ -2,6 +2,8 @@
 
 ## Neu
 
+- Unter SymOS übernimmt eine neue Broker-Instanz einen vorbereiteten portablen Mosquitto‑2.1-Broker für ARM64. Laufzeit, Passwortdatei und MQTT-Daten bleiben beim Wechsel, bei Updates und im Symcon-Vollbackup verfügbar.
+
 - Auf Raspberry Pi OS übernimmt eine neue Broker-Instanz einen vorhandenen Mosquitto‑2.0-Systemdienst mit seiner Laufzeit, Passwortdatei und MQTT-Datenbank. Der übernommene Broker lässt sich über die Library aktualisieren und per Symcon-Vollbackup sichern und wiederherstellen.
 
 - Eine neue Broker-Instanz kann den vorhandenen Mosquitto‑2.1-Dienst unter Windows x64 übernehmen. Laufzeit, Zugangsdaten und MQTT-Daten werden in den Instanzordner kopiert und sind anschließend in Updates und Symcon-Vollbackups eingeschlossen.
