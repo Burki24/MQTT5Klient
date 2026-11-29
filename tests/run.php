@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Burki24\MosquittoBroker\Broker;
-use Burki24\MosquittoBroker\RaspberryPiBroker;
+use Burki24\MosquittoBroker\LinuxBroker;
 use Burki24\MosquittoBroker\WindowsBroker;
 
 require_once __DIR__ . '/stubs/autoload.php';
@@ -96,44 +96,41 @@ $library = json_decode(file_get_contents($root . '/library.json'), true, 512, JS
 IPS\Kernel::reset();
 IPS\ModuleLoader::loadSingleModule($modulePath, $library['id']);
 
-class MosquittoBrokerWithTestClock extends MosquittoBroker
+class MosquittoBrokerWithTestPlatform extends MosquittoBroker
 {
-    public static function raspberryPiArchitecture(): ?string
+    public function linuxTarget(): array
     {
         $machine = strtolower(php_uname('m'));
         if (PHP_OS_FAMILY === 'Linux' && preg_match('/^(aarch64|arm)/', $machine) === 1) {
-            return PHP_INT_SIZE === 8 ? 'arm64' : 'armhf';
+            $platform = in_array('--symbox', $_SERVER['argv'], true) ? 'SymBox' : 'Raspberry Pi';
+            return [$platform, PHP_INT_SIZE === 8 ? 'arm64' : 'armhf'];
         }
-        return null;
+        return ['Stubs', ''];
     }
 
     protected function getTime(): int
     {
         return time();
     }
-
-    protected function broker(): ?Broker
-    {
-        $architecture = self::raspberryPiArchitecture();
-        return $architecture === null ? parent::broker() : new RaspberryPiBroker(
-            rtrim(IPS_GetKernelDir(), '/\\') . '/MosquittoBroker/' . $this->InstanceID,
-            $architecture
-        );
-    }
 }
 
 // SymconStubs derives the kernel data path from PHP's process-specific sys_temp_dir.
 $instance = IPS\ObjectManager::registerObject(1);
 $definition = IPS\ModuleLoader::getModule($module['id']);
-$definition['Class'] = MosquittoBrokerWithTestClock::class;
+$definition['Class'] = MosquittoBrokerWithTestPlatform::class;
 IPS\InstanceManager::createInstance($instance, $definition);
 $interface = IPS\InstanceManager::getInstanceInterface($instance);
 check($interface instanceof IPSModuleStrict, 'The broker is not a Strict module.');
 check(IPS_GetProperty($instance, 'Port') === 1883, 'The default MQTT port is incorrect.');
 check(!IPS_GetProperty($instance, 'AllowLan') && !IPS_GetProperty($instance, 'AutoStart'), 'LAN access or autostart is enabled by default.');
 
-$architecture = MosquittoBrokerWithTestClock::raspberryPiArchitecture();
-if (!WindowsBroker::isSupported() && $architecture === null) {
+check(!LinuxBroker::isSupported('SymBox', 'armhf'), 'SymOS support must be restricted to arm64.');
+check(!LinuxBroker::isSupported('Ubuntu', 'arm64'), 'An unlisted Linux platform must stay unsupported.');
+[$platform, $architecture] = $interface->linuxTarget();
+if (in_array('--symbox', $_SERVER['argv'], true)) {
+    check($platform === 'SymBox' && $architecture === 'arm64', 'The SymBox integration test requires arm64 Linux.');
+}
+if (!WindowsBroker::isSupported() && $architecture === '') {
     check(statusIs($instance, 201), 'Unsupported platforms must still allow creating and configuring the instance.');
     echo "Symcon module checks passed. Broker integration requires Windows x64 or ARM Linux.\n";
     exit(0);
@@ -141,21 +138,21 @@ if (!WindowsBroker::isSupported() && $architecture === null) {
 
 $runtimeDirectory = rtrim(IPS_GetKernelDir(), '/\\') . '/MosquittoBroker/' . $instance;
 check(!file_exists($runtimeDirectory), 'The test requires a fresh, isolated broker data directory.');
-$broker = $architecture === null ? new WindowsBroker($runtimeDirectory) : new RaspberryPiBroker($runtimeDirectory, $architecture);
+$broker = $architecture === '' ? new WindowsBroker($runtimeDirectory) : new LinuxBroker($runtimeDirectory, $architecture);
 try {
     check(statusIs($instance, 202), 'A new instance must report that Mosquitto is missing.');
-    if ($architecture !== null) {
+    if ($architecture !== '') {
         mkdir($runtimeDirectory . '/runtime', 0700, true);
         file_put_contents($runtimeDirectory . '/runtime/version', Broker::VERSION);
-        check(!$broker->isInstalled(), 'A Windows runtime marker satisfied the Raspberry Pi installation check.');
+        check(!$broker->isInstalled(), 'A Windows runtime marker satisfied the Linux installation check.');
     }
     IPS_RequestAction($instance, 'Install', 0);
     check(statusIs($instance, 203), 'The install button must queue the installation.');
     IPS_RequestAction($instance, 'RunInstall', 0);
     check($broker->isInstalled() && statusIs($instance, IS_INACTIVE), 'The official broker package was not installed correctly.');
-    if ($architecture !== null) {
-        check(is_file($runtimeDirectory . '/runtime-' . $architecture . '/usr/sbin/mosquitto'), 'The Raspberry Pi package used the wrong runtime directory.');
-        check(file_get_contents($runtimeDirectory . '/runtime/version') === Broker::VERSION, 'Installing on Raspberry Pi changed the Windows runtime marker.');
+    if ($architecture !== '') {
+        check(is_file($runtimeDirectory . '/runtime-' . $architecture . '/usr/sbin/mosquitto'), 'The Linux package used the wrong runtime directory.');
+        check(file_get_contents($runtimeDirectory . '/runtime/version') === Broker::VERSION, 'Installing on Linux changed the Windows runtime marker.');
     }
     IPS_RequestAction($instance, 'Install', 0);
     check(statusIs($instance, IS_INACTIVE), 'An already installed broker must stay installed.');
@@ -164,10 +161,10 @@ try {
     IPS_ApplyChanges($instance);
     check(statusIs($instance, 204), 'A LAN listener must require saved credentials.');
     IPS_SetProperty($instance, 'AllowLan', false);
-    if ($architecture !== null) {
+    if ($architecture !== '') {
         IPS_SetProperty($instance, 'Port', 188);
         IPS_ApplyChanges($instance);
-        check(statusIs($instance, 204), 'The Raspberry Pi broker must reject reserved ports.');
+        check(statusIs($instance, 204), 'The Linux broker must reject reserved ports.');
     }
     [$reservation, $port] = availablePort();
     fclose($reservation);
@@ -175,10 +172,10 @@ try {
     IPS_ApplyChanges($instance);
     IPS_RequestAction($instance, 'Start', 0);
     check(statusIs($instance, IS_ACTIVE), 'The Start action did not start the broker.');
-    if ($architecture !== null) {
+    if ($architecture !== '') {
         $pid = (int) file_get_contents($runtimeDirectory . '/broker.pid');
         $identity = file_get_contents('/proc/' . $pid . '/status');
-        check(preg_match('/^Uid:\s+\d+\s+([1-9]\d*)/m', $identity) === 1, 'The Raspberry Pi broker retained root privileges.');
+        check(preg_match('/^Uid:\s+\d+\s+([1-9]\d*)/m', $identity) === 1, 'The Linux broker retained root privileges.');
     }
 
     $topic = 'local-test/retained';
@@ -224,7 +221,7 @@ try {
 
     IPS_RequestAction($instance, 'Stop', 0);
     check(statusIs($instance, IS_INACTIVE) && !$broker->isRunning(), 'The Stop action did not shut down the broker.');
-    if ($architecture !== null) {
+    if ($architecture !== '') {
         file_put_contents($runtimeDirectory . '/broker.pid', (string) getmypid());
         check(!$broker->isRunning(), 'The broker mistook a recycled PID for its running process.');
         IPS_RequestAction($instance, 'Stop', 0);
@@ -241,8 +238,8 @@ try {
     fclose($subscriber);
     $interface->MessageSink(time(), 0, IPS_KERNELSHUTDOWN, []);
     check(!$broker->isRunning(), 'The kernel shutdown message did not stop the broker.');
-    $platform = $architecture === null ? 'Windows x64' : 'Linux ' . $architecture;
-    echo 'Symcon stub lifecycle and Mosquitto ' . Broker::VERSION . " on $platform passed.\n";
+    $target = $architecture === '' ? 'Windows x64' : "$platform ($architecture)";
+    echo 'Symcon stub lifecycle and Mosquitto ' . Broker::VERSION . " for $target passed.\n";
 } finally {
     $broker->stop();
     resetTestDirectory($runtimeDirectory);

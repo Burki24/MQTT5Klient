@@ -1,6 +1,6 @@
 # Mosquitto Broker
 
-Die Instanz installiert und verwaltet einen lokalen Eclipse-Mosquitto-Broker für MQTT 5 und MQTT 3.1.1. Unterstützt wird Symcon ab 9.0 auf Windows x64 und auf Raspberry Pi OS ab Bookworm mit `arm64` oder `armhf`. Symcon 9.1 ist die letzte Symcon-Version für `armhf`. [Symcon-Dokumentation zum Raspberry Pi](https://www.symcon.de/de/service/dokumentation/installation/raspberry-pi/)
+Die Instanz installiert und verwaltet einen lokalen Eclipse-Mosquitto-Broker für MQTT 5 und MQTT 3.1.1. Sie benötigt Symcon ab 9.0 auf Windows x64, Raspberry Pi OS ab Bookworm mit `arm64` oder `armhf` oder SymOS auf einer SymBox mit `arm64`. Symcon 9.1 ist die letzte Symcon-Version für `armhf`. [Symcon-Dokumentation zum Raspberry Pi](https://www.symcon.de/de/service/dokumentation/installation/raspberry-pi/)
 
 ## Einrichtung
 
@@ -13,10 +13,10 @@ Die Instanz installiert und verwaltet einen lokalen Eclipse-Mosquitto-Broker fü
 
 - **MQTT-Zugangsdaten festlegen** speichert ein Benutzerkonto. Der Name darf bis zu 64 Zeichen aus Buchstaben, Ziffern und `_.@-` enthalten und beginnt ohne Bindestrich. Das Passwort besteht aus 12 bis 128 druckbaren ASCII-Zeichen ohne Leerzeichen am Anfang oder Ende. Solange kein Konto eingerichtet ist, erlaubt der Broker lokale Verbindungen ohne Anmeldung. Ein gespeichertes Konto gilt nach dem Anwenden auch für lokale Verbindungen.
 - Mosquitto prüft beim Zustellen gespeicherter Retain-Nachrichten weiterhin die Berechtigung des ursprünglichen Absenders. Zuvor anonym gesendete Retain-Nachrichten können nach Aktivierung der Anmeldung ausbleiben. Der Absender kann sie mit dem neuen Konto erneut veröffentlichen. [Mosquitto-Konfiguration](https://mosquitto.org/man/mosquitto-conf-5.html)
-- Mit aktiviertem LAN-Zugriff lauscht der Broker auf allen IPv4-Schnittstellen. Der MQTT-Port verwendet unverschlüsseltes TCP. Die Erreichbarkeit hängt von der Windows-Firewall ab.
+- Mit aktiviertem LAN-Zugriff lauscht der Broker auf allen IPv4-Schnittstellen. Der MQTT-Port verwendet unverschlüsseltes TCP. Die Erreichbarkeit hängt von der Firewall des Systems ab.
 - **Starten / Konfiguration anwenden** startet den Broker oder übernimmt gespeicherte Änderungen durch einen Neustart. Bei unveränderter Konfiguration läuft der Broker weiter.
 - **Mosquitto beim Start von Symcon starten** aktiviert den Start beim Hochfahren des Symcon-Dienstes. Die Einstellung ist anfangs aus.
-- Auf dem Raspberry Pi sind Ports von 1024 bis 65535 verfügbar. Die Installation benötigt Zugriff auf Docker Hub. Die Instanz lädt die Broker-Dateien von dort und betreibt Mosquitto als eigenen lokalen Prozess.
+- Auf dem Raspberry Pi und der SymBox sind Ports von 1024 bis 65535 verfügbar. Die Installation benötigt Zugriff auf Docker Hub. Die Instanz lädt die Broker-Dateien von dort und betreibt Mosquitto als eigenen lokalen Prozess.
 - **Stoppen** beendet den Broker geordnet. Ein manueller Stopp gilt bis zum nächsten manuellen Start oder bis zum nächsten Dienststart mit aktiviertem Autostart.
 - **Status aktualisieren** prüft den aktuellen Prozesszustand. Bei einem Bibliotheksupdate über Module Control wird der Broker geordnet gestoppt. Anschließend kann er wieder gestartet werden.
 

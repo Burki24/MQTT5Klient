@@ -2,19 +2,21 @@
 
 Die Bibliothek stellt eine Instanz bereit, die einen lokalen Eclipse-Mosquitto-Broker über die Symcon-Verwaltungskonsole installiert, konfiguriert und betreibt.
 
-Die Bibliothek unterstützt Symcon ab 9.0 mit PHP 8.5 auf Windows x64 und Raspberry Pi OS mit `arm64` oder `armhf`. SymOS ist eine weitere gewünschte Zielplattform. Die Verwendung des nativen Symcon-MQTT-Clients ist unabhängig von der Bereitstellung des Brokers.
+Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspberry Pi OS mit `arm64` oder `armhf` sowie SymOS auf der SymBox mit `arm64`. Die Verwendung des nativen Symcon-MQTT-Clients ist unabhängig von der Bereitstellung des Brokers.
 
 ## Architektur
 
 - [Modul](MosquittoBroker/module.php) bindet das Formular an `RequestAction`, serialisiert Aktionen und verwaltet Instanzstatus, Autostart und Timer.
-- [Broker](MosquittoBroker/Broker.php) enthält den gemeinsamen Ablauf für Installation, Konfiguration und Zugangsdaten. Die Laufzeitdateien und Prozesse verwalten [Windows-Broker](MosquittoBroker/WindowsBroker.php) und [Raspberry-Pi-Broker](MosquittoBroker/RaspberryPiBroker.php).
+- [Broker](MosquittoBroker/Broker.php) enthält den gemeinsamen Ablauf für Installation, Konfiguration und Zugangsdaten. Die Laufzeitdateien und Prozesse verwalten [Windows-Broker](MosquittoBroker/WindowsBroker.php) und [Linux-Broker](MosquittoBroker/LinuxBroker.php).
 - `Port`, `AllowLan` und `AutoStart` sind persistente Symcon-Eigenschaften. Die Zugangsdaten werden über eine Formularaktion gesetzt. Der Broker legt nur den Passwort-Hash ab.
 - Die Programmdaten liegen unter `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis. Der Ablagepfad grenzt auch die Prozessverwaltung auf diese Instanz ein.
-- Die Architekturentscheidungen beschreiben die lokale Installation für [Windows](docs/adr/0001-managed-windows-broker.md) und [Raspberry Pi](docs/adr/0002-managed-raspberry-pi-broker.md).
+- Die Architekturentscheidungen beschreiben die lokale Installation für [Windows](docs/adr/0001-managed-windows-broker.md), [Raspberry Pi](docs/adr/0002-managed-raspberry-pi-broker.md) und [SymOS](docs/adr/0003-managed-symos-broker.md).
 
 ## Entwicklung und Prüfung
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
+
+`php tests/run.php --symbox` prüft auf ARM64-Linux dieselben Abläufe über die Plattformkennung `SymBox`. Der Praxistest unter SymOS 9 auf einer physischen SymBox steht aus.
 
 ### Automatische Versionsmetadaten
 

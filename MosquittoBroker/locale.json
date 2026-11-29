@@ -15,7 +15,7 @@
             "Refresh status": "Status aktualisieren",
             "Mosquitto is running.": "Mosquitto läuft.",
             "Mosquitto is installed and stopped.": "Mosquitto ist installiert und gestoppt.",
-            "This version supports Windows x64 and Raspberry Pi OS.": "Diese Version unterstützt Windows x64 und Raspberry Pi OS.",
+            "This version supports Windows x64, Raspberry Pi OS and SymOS (arm64).": "Diese Version unterstützt Windows x64, Raspberry Pi OS und SymOS (arm64).",
             "Mosquitto is not installed.": "Mosquitto ist noch nicht installiert.",
             "Mosquitto is being installed.": "Mosquitto wird installiert.",
             "Check the saved broker configuration.": "Bitte die gespeicherte Broker-Konfiguration prüfen.",
@@ -51,8 +51,8 @@
             "The Linux account nobody is unavailable.": "Das Linux-Konto nobody ist nicht verfügbar.",
             "The Linux service identity could not be determined.": "Die Benutzerkennung des Linux-Dienstes konnte nicht ermittelt werden.",
             "The Mosquitto package registry could not be reached.": "Die Paketregistrierung für Mosquitto konnte nicht erreicht werden.",
-            "The Raspberry Pi broker package could not be extracted.": "Das Broker-Paket für den Raspberry Pi konnte nicht entpackt werden.",
-            "Enter an MQTT port between 1024 and 65535 on Raspberry Pi.": "Bitte auf dem Raspberry Pi einen MQTT-Port zwischen 1024 und 65535 eingeben."
+            "The Linux broker package could not be extracted.": "Das Broker-Paket für Linux konnte nicht entpackt werden.",
+            "Enter an MQTT port between 1024 and 65535 on Linux.": "Bitte unter Linux einen MQTT-Port zwischen 1024 und 65535 eingeben."
         }
     }
 }

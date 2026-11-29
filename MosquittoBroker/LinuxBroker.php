@@ -8,7 +8,7 @@ use RuntimeException;
 
 require_once __DIR__ . '/Broker.php';
 
-final class RaspberryPiBroker extends Broker
+final class LinuxBroker extends Broker
 {
     // The first two layers of the official eclipse-mosquitto:2.1.4-alpine image for each architecture.
     private const PACKAGES = [
@@ -48,9 +48,13 @@ final class RaspberryPiBroker extends Broker
         parent::__construct($directory);
     }
 
-    public static function isSupported(string $architecture): bool
+    public static function isSupported(string $platform, string $architecture): bool
     {
-        return PHP_OS_FAMILY === 'Linux' && isset(self::PACKAGES[$architecture]);
+        return match ($platform) {
+            'Raspberry Pi' => isset(self::PACKAGES[$architecture]),
+            'SymBox'       => $architecture === 'arm64',
+            default        => false
+        };
     }
 
     public function isRunning(): bool
@@ -102,12 +106,15 @@ final class RaspberryPiBroker extends Broker
             $this->makeDirectory($data);
         }
         if ($this->runsAsRoot()) {
-            $account = explode(':', $this->run(['/usr/bin/getent', 'passwd', 'nobody'], 5, true, '', 'The Linux account nobody is unavailable.'));
-            if (count($account) !== 7 || $account[0] !== 'nobody' || preg_match('/\A[1-9][0-9]*:[1-9][0-9]*\z/', $account[2] . ':' . $account[3]) !== 1) {
+            // The bundled musl runtime also resolves the account against the local passwd file.
+            $accounts = @file_get_contents('/etc/passwd');
+            if ($accounts === false || preg_match('/^nobody:[^:\r\n]*:([1-9][0-9]*):([1-9][0-9]*):/m', $accounts, $account) !== 1) {
                 throw new RuntimeException('The Linux account nobody is unavailable.');
             }
-            if (!@chgrp($this->directory, (int) $account[3]) || !@chmod($this->directory, 0750)
-                || !@chgrp($data, (int) $account[3]) || !@chown($data, (int) $account[2])) {
+            $uid = (int) $account[1];
+            $gid = (int) $account[2];
+            if (!@chgrp($this->directory, $gid) || !@chmod($this->directory, 0750)
+                || !@chgrp($data, $gid) || !@chown($data, $uid)) {
                 throw new RuntimeException('The broker data directory could not be prepared.');
             }
         }
@@ -133,13 +140,18 @@ final class RaspberryPiBroker extends Broker
 
         [, $baseHash, $brokerHash] = self::PACKAGES[$this->architecture];
         foreach ([[$baseHash, $this->baseFiles()], [$brokerHash, $this->brokerFiles()]] as [$hash, $files]) {
-            $archive = $work . '/layer.tar.gz';
-            $this->download('https://registry-1.docker.io/v2/' . $repository . '/blobs/sha256:' . $hash, $hash, $archive, ['Authorization: Bearer ' . $token]);
+            $compressed = $work . '/layer.tar.gz';
+            $archive = $work . '/layer.tar';
+            $this->download('https://registry-1.docker.io/v2/' . $repository . '/blobs/sha256:' . $hash, $hash, $compressed, ['Authorization: Bearer ' . $token]);
+            // The SymOS tar applet is built without gzip support.
+            if (!@copy('compress.zlib://' . $compressed, $archive)) {
+                throw new RuntimeException('The Linux broker package could not be extracted.');
+            }
             $this->run([
-                '/bin/tar', '--extract', '--gzip', '--no-same-owner', '--no-same-permissions',
+                '/bin/tar', '--extract', '--no-same-owner', '--no-same-permissions',
                 '--file', $archive, '--directory', $runtime, '--', ...$files
-            ], 45, false, '', 'The Raspberry Pi broker package could not be extracted.');
-            if (!@unlink($archive)) {
+            ], 45, false, '', 'The Linux broker package could not be extracted.');
+            if (!@unlink($compressed) || !@unlink($archive)) {
                 throw new RuntimeException('The broker files could not be installed.');
             }
         }
@@ -177,7 +189,7 @@ final class RaspberryPiBroker extends Broker
     protected function validatePort(int $port): void
     {
         if ($port < 1024 || $port > 65535) {
-            throw new RuntimeException('Enter an MQTT port between 1024 and 65535 on Raspberry Pi.');
+            throw new RuntimeException('Enter an MQTT port between 1024 and 65535 on Linux.');
         }
     }
 

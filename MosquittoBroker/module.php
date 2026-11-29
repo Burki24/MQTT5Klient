@@ -3,10 +3,10 @@
 declare(strict_types=1);
 
 use Burki24\MosquittoBroker\Broker;
-use Burki24\MosquittoBroker\RaspberryPiBroker;
+use Burki24\MosquittoBroker\LinuxBroker;
 use Burki24\MosquittoBroker\WindowsBroker;
 
-require_once __DIR__ . '/RaspberryPiBroker.php';
+require_once __DIR__ . '/LinuxBroker.php';
 require_once __DIR__ . '/WindowsBroker.php';
 
 class MosquittoBroker extends IPSModuleStrict
@@ -144,14 +144,19 @@ class MosquittoBroker extends IPSModuleStrict
         if (WindowsBroker::isSupported()) {
             return new WindowsBroker($directory);
         }
-        if (PHP_OS_FAMILY === 'Linux' && IPS_GetKernelPlatform() === 'Raspberry Pi') {
-            // A 64-bit kernel can host a 32-bit Symcon installation.
-            $architecture = IPS_GetKernelArchitecture();
-            if (RaspberryPiBroker::isSupported($architecture)) {
-                return new RaspberryPiBroker($directory, $architecture);
+        if (PHP_OS_FAMILY === 'Linux') {
+            [$platform, $architecture] = $this->linuxTarget();
+            if (LinuxBroker::isSupported($platform, $architecture)) {
+                return new LinuxBroker($directory, $architecture);
             }
         }
         return null;
+    }
+
+    protected function linuxTarget(): array
+    {
+        // A 64-bit kernel can host a 32-bit Symcon installation.
+        return [IPS_GetKernelPlatform(), IPS_GetKernelArchitecture()];
     }
 
     private function updateStatus(Broker $broker): void

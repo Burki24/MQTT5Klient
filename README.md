@@ -11,7 +11,7 @@ Diese Symcon-Bibliothek stellt einen lokalen Eclipse-Mosquitto-Broker für MQTT 
 
 ## Voraussetzungen
 
-- Symcon ab 9.0 auf Windows x64 oder Raspberry Pi OS ab Bookworm mit `arm64` oder `armhf`
+- Symcon ab 9.0 auf Windows x64, Raspberry Pi OS ab Bookworm mit `arm64` oder `armhf` oder SymOS auf einer SymBox mit `arm64`
 - Internetzugang des Symcon-Dienstes für die Installation
 
 ## Installation und Einrichtung

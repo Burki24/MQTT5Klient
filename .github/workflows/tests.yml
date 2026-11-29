@@ -23,6 +23,9 @@ jobs:
           php-version: '8.5'
           php-extensions: curl, mbstring
           setup-python: 'false'
+      - name: Test the SymBox platform with SymconStubs
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: php tests/run.php --symbox
       - name: Make PHPUnit available
         if: runner.os == 'Linux'
         uses: shivammathur/setup-php@v2
