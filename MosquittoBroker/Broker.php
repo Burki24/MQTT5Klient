@@ -59,6 +59,28 @@ abstract class Broker
         return $this->directoryExists($this->directory . '/' . $this->runtimeName());
     }
 
+    public function adoptionAvailable(): bool
+    {
+        foreach ([
+            $this->directory . '/' . $this->runtimeName(),
+            $this->directory . '/credentials',
+            $this->directory . '/mosquitto.conf',
+            $this->persistenceFile(),
+            $this->directory . '/adoption-pending.json',
+            $this->directory . '/adopted.json'
+        ] as $path) {
+            if (file_exists($path) || is_link($path)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public function hasPendingAdoption(): bool
+    {
+        return is_file($this->directory . '/adoption-pending.json');
+    }
+
     public function canRepair(?string $installedVersion): bool
     {
         return ($installedVersion === null || $installedVersion === self::VERSION) && $this->hasRuntime();
@@ -209,7 +231,7 @@ abstract class Broker
         $address = $allowLan ? '0.0.0.0' : '127.0.0.1';
         $config = "listener $port $address\nprotocol mqtt\npersistence true\nlog_dest none\n" . $this->platformConfiguration();
         $config .= $credentials === null ? "allow_anonymous true\n" : "allow_anonymous false\n"
-            . 'plugin ' . $this->passwordPlugin() . "\nplugin_opt_password_file credentials\n"
+            . $this->passwordConfiguration()
             . "# Credentials SHA-256: $credentials\n";
         return $config . BridgeConfiguration::render($this->bridges, $this->bridgeCredentials, $port, basename($this->directory));
     }
@@ -289,7 +311,6 @@ abstract class Broker
         if ($running) {
             $this->stop();
         }
-        $swapped = false;
         try {
             $this->writeFile($this->directory . '/mosquitto.conf', $config);
             $this->launch($port);
@@ -318,6 +339,11 @@ abstract class Broker
     abstract protected function passwordCommand(string $runtime): array;
 
     abstract protected function passwordPlugin(): string;
+
+    protected function passwordConfiguration(): string
+    {
+        return 'plugin ' . $this->passwordPlugin() . "\nplugin_opt_password_file credentials\n";
+    }
 
     abstract protected function launch(int $port): void;
 
@@ -529,6 +555,7 @@ abstract class Broker
         if ($running) {
             $this->stop();
         }
+        $swapped = false;
         try {
             $snapshot = $work . '/rollback';
             $this->makeDirectory($snapshot);

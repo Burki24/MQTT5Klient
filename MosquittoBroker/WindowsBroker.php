@@ -90,21 +90,6 @@ PS, false, 'The broker could not be stopped.');
         }
     }
 
-    public function adoptionAvailable(): bool
-    {
-        foreach (['runtime', 'credentials', 'mosquitto.conf', 'mosquitto.db', 'adoption-pending.json', 'adopted.json'] as $name) {
-            if (file_exists($this->directory . '/' . $name) || is_link($this->directory . '/' . $name)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public function hasPendingAdoption(): bool
-    {
-        return is_file($this->directory . '/adoption-pending.json');
-    }
-
     public function inspectAdoption(): array
     {
         if (!$this->adoptionAvailable()) {

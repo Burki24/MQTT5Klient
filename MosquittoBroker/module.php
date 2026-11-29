@@ -22,7 +22,7 @@ class MosquittoBroker extends IPSModuleStrict
     private const MAINTAINING = 207;
     private const INCOMPLETE_INSTALLATION = 208;
     private const ERROR_HISTORY_LIMIT = 10;
-    private const WINDOWS_SERVICE_LOCK = 'MosquittoBroker.WindowsAdoption';
+    private const SERVICE_ADOPTION_LOCK = 'MosquittoBroker.ServiceAdoption';
 
     public function Create(): void
     {
@@ -67,9 +67,18 @@ class MosquittoBroker extends IPSModuleStrict
                     $field['visible'] = $broker !== null && $version === null && !$broker->hasRuntime();
                     break;
                 case 'AdoptionPanel':
-                    $field['visible'] = $broker instanceof WindowsBroker && $broker->adoptionAvailable();
+                    $adoption = $this->adoptionBroker($broker);
+                    $field['visible'] = $adoption !== null && $adoption->adoptionAvailable();
                     $field['items'][1]['caption'] = $this->GetBuffer('AdoptionPreview');
                     $field['items'][2]['enabled'] = $this->GetBuffer('AdoptionToken') !== '';
+                    if ($adoption instanceof LinuxBroker) {
+                        $field['caption'] = 'Adopt existing Raspberry Pi broker';
+                        $field['items'][0]['caption'] = 'Check Raspberry Pi Mosquitto service';
+                        $field['items'][0]['onClick'] = 'IPS_RequestAction($id, \'InspectRaspberryPiBroker\', 0);';
+                        $field['items'][2]['popup']['caption'] = $field['caption'];
+                        $field['items'][2]['popup']['items'][0]['caption'] = 'Stop the original Raspberry Pi service and let this instance manage the broker.';
+                        $field['items'][2]['popup']['buttons'][0]['onClick'] = 'IPS_RequestAction($id, \'AdoptRaspberryPiBroker\', $AdoptionConfirmed);';
+                    }
                     break;
             }
         }
@@ -146,18 +155,20 @@ class MosquittoBroker extends IPSModuleStrict
                 }
                 return;
             }
-            if ($broker instanceof WindowsBroker && $broker->hasPendingAdoption()) {
-                $this->withWindowsServiceLock($broker->recoverAdoption(...));
+            $adoption = $this->adoptionBroker($broker);
+            if ($adoption !== null && $adoption->hasPendingAdoption()) {
+                $this->withServiceAdoptionLock($adoption->recoverAdoption(...));
             }
             $broker->recoverMaintenance();
             switch ($Ident) {
                 case 'InspectWindowsBroker':
-                    if (!$broker instanceof WindowsBroker) {
-                        throw new RuntimeException('Broker adoption is available on Windows x64.');
+                case 'InspectRaspberryPiBroker':
+                    if ($adoption === null) {
+                        throw new RuntimeException('Broker adoption is available on Windows x64 and Raspberry Pi.');
                     }
                     $this->SetBuffer('AdoptionToken', '');
                     $this->UpdateFormField('AdoptButton', 'enabled', false);
-                    $source = $broker->inspectAdoption();
+                    $source = $adoption->inspectAdoption();
                     $autoStart = $source['mode'] === 'Auto';
                     $preview = sprintf(
                         $this->Translate('Mosquitto %s · Port %d · %s · %s. Save these settings in this instance, then confirm adoption.'),
@@ -173,11 +184,12 @@ class MosquittoBroker extends IPSModuleStrict
                     return;
 
                 case 'AdoptWindowsBroker':
-                    if (!$broker instanceof WindowsBroker || !$broker->adoptionAvailable()) {
+                case 'AdoptRaspberryPiBroker':
+                    if ($adoption === null || !$adoption->adoptionAvailable()) {
                         throw new RuntimeException('Adoption requires a fresh Mosquitto Broker instance.');
                     }
                     if ($Value !== true || $this->GetBuffer('AdoptionToken') === '') {
-                        throw new RuntimeException('Check the Windows broker and confirm that its service may be stopped.');
+                        throw new RuntimeException('Check the local broker and confirm that its service may be stopped.');
                     }
                     if ($this->GetTimerInterval('Install') > 0) {
                         echo $this->Translate('Another broker operation is in progress.');
@@ -259,12 +271,12 @@ class MosquittoBroker extends IPSModuleStrict
                     $this->SetTimerInterval('Maintenance', 0);
                     $operation = $this->ReadAttributeString('MaintenanceAction');
                     $this->WriteAttributeString('MaintenanceAction', '');
-                    if ($operation === 'AdoptWindowsBroker' && $broker instanceof WindowsBroker) {
+                    if (in_array($operation, ['AdoptWindowsBroker', 'AdoptRaspberryPiBroker'], true) && $adoption !== null) {
                         $token = $this->GetBuffer('AdoptionToken');
                         $this->SetBuffer('AdoptionToken', '');
                         $this->SetBuffer('AdoptionPreview', '');
                         $this->UpdateFormField('AdoptButton', 'enabled', false);
-                        $this->withWindowsServiceLock(fn () => $broker->adopt(
+                        $this->withServiceAdoptionLock(fn () => $adoption->adopt(
                             $token,
                             $this->ReadPropertyInteger('Port'),
                             $this->ReadPropertyBoolean('AllowLan'),
@@ -349,7 +361,7 @@ class MosquittoBroker extends IPSModuleStrict
             $this->updateStatus($broker, $Ident === 'CheckBroker');
         } catch (Throwable $error) {
             $message = $this->operationMessage($error);
-            if ($Ident === 'InspectWindowsBroker') {
+            if (in_array($Ident, ['InspectWindowsBroker', 'InspectRaspberryPiBroker'], true)) {
                 $this->SetBuffer('AdoptionPreview', $message);
                 $this->UpdateFormField('AdoptionPreview', 'caption', $message);
                 return;
@@ -388,7 +400,7 @@ class MosquittoBroker extends IPSModuleStrict
         if (PHP_OS_FAMILY === 'Linux') {
             [$platform, $architecture] = $this->linuxTarget();
             if (LinuxBroker::isSupported($platform, $architecture)) {
-                return new LinuxBroker($directory, $architecture, $bridges, $credentials);
+                return new LinuxBroker($directory, $architecture, $bridges, $credentials, $platform === 'Raspberry Pi');
             }
         }
         return null;
@@ -461,8 +473,9 @@ class MosquittoBroker extends IPSModuleStrict
         $this->UpdateFormField('InstallAndStartButton', 'visible', $version === null && !$broker->hasRuntime());
         $this->UpdateFormField('RepairButton', 'enabled', $broker->canRepair($version));
         $this->UpdateFormField('UpdateButton', 'enabled', $broker->canUpdate($version));
-        if ($broker instanceof WindowsBroker) {
-            $this->UpdateFormField('AdoptionPanel', 'visible', $broker->adoptionAvailable());
+        $adoption = $this->adoptionBroker($broker);
+        if ($adoption !== null) {
+            $this->UpdateFormField('AdoptionPanel', 'visible', $adoption->adoptionAvailable());
         }
     }
 
@@ -532,6 +545,7 @@ class MosquittoBroker extends IPSModuleStrict
             'Repair'                                   => 'Repair Mosquitto',
             'Update'                                   => 'Update Mosquitto',
             'AdoptWindowsBroker'                       => 'Adopt existing Windows broker',
+            'AdoptRaspberryPiBroker'                   => 'Adopt existing Raspberry Pi broker',
             'SaveCredentials'                          => 'Save credentials',
             'Configuration'                            => 'Configuration',
             default                                    => 'Broker status'
@@ -590,15 +604,20 @@ class MosquittoBroker extends IPSModuleStrict
         return 'MosquittoBroker.' . $this->InstanceID;
     }
 
-    private function withWindowsServiceLock(callable $operation): void
+    private function adoptionBroker(?Broker $broker): WindowsBroker|LinuxBroker|null
     {
-        if (!IPS_SemaphoreEnter(self::WINDOWS_SERVICE_LOCK, 5000)) {
+        return $broker instanceof WindowsBroker || ($broker instanceof LinuxBroker && $broker->supportsAdoption()) ? $broker : null;
+    }
+
+    private function withServiceAdoptionLock(callable $operation): void
+    {
+        if (!IPS_SemaphoreEnter(self::SERVICE_ADOPTION_LOCK, 5000)) {
             throw new RuntimeException('Another broker operation is in progress.');
         }
         try {
             $operation();
         } finally {
-            IPS_SemaphoreLeave(self::WINDOWS_SERVICE_LOCK);
+            IPS_SemaphoreLeave(self::SERVICE_ADOPTION_LOCK);
         }
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Burki24\MosquittoBroker\Broker;
 use Burki24\MosquittoBroker\LinuxBroker;
+use Burki24\MosquittoBroker\RaspberryPiAdoptionConfiguration;
 use Burki24\MosquittoBroker\WindowsAdoptionConfiguration;
 use Burki24\MosquittoBroker\WindowsBroker;
 
@@ -57,6 +58,43 @@ CONF;
             continue;
         }
         check(false, 'An unsupported Windows broker configuration was accepted.');
+    }
+}
+
+function checkRaspberryPiAdoptionConfiguration(): void
+{
+    $main = <<<'CONF'
+pid_file /run/mosquitto/mosquitto.pid
+persistence true
+persistence_location /var/lib/mosquitto/
+log_dest file /var/log/mosquitto/mosquitto.log
+include_dir /etc/mosquitto/conf.d
+CONF;
+    $listener = "listener 18844\nsocket_domain ipv4\nallow_anonymous false\npassword_file /etc/mosquitto/passwd";
+    check(RaspberryPiAdoptionConfiguration::parse($main, [$listener]) === [
+        'port'        => 18844,
+        'allowLan'    => true,
+        'database'    => '/var/lib/mosquitto/mosquitto.db',
+        'credentials' => '/etc/mosquitto/passwd'
+    ], 'The Raspberry Pi configuration did not preserve its listener, credentials and database.');
+    check(
+        RaspberryPiAdoptionConfiguration::parse($main, ["listener 18845 127.0.0.1\nallow_anonymous true"])['allowLan'] === false,
+        'A local anonymous Raspberry Pi listener must remain loopback-only.'
+    );
+    foreach ([
+        $listener . "\nlistener 18845 127.0.0.1",
+        $listener . "\ninclude_dir /tmp",
+        $listener . "\ncertfile /etc/mosquitto/other.crt",
+        str_replace('/etc/mosquitto/passwd', '/etc/shadow', $listener),
+        str_replace('allow_anonymous false', 'allow_anonymous true', $listener),
+        str_replace('socket_domain ipv4', 'socket_domain ipv6', $listener)
+    ] as $unsupported) {
+        try {
+            RaspberryPiAdoptionConfiguration::parse($main, [$unsupported]);
+        } catch (RuntimeException) {
+            continue;
+        }
+        check(false, 'An unsupported Raspberry Pi broker configuration was accepted.');
     }
 }
 
@@ -145,9 +183,11 @@ $modulePath = $root . '/MosquittoBroker';
 $module = json_decode(file_get_contents($modulePath . '/module.json'), true, 512, JSON_THROW_ON_ERROR);
 require_once $modulePath . '/BridgeConfiguration.php';
 require_once $modulePath . '/WindowsAdoptionConfiguration.php';
+require_once $modulePath . '/RaspberryPiAdoptionConfiguration.php';
 checkMqtt5Protocol();
 checkBridgeConfiguration();
 checkWindowsAdoptionConfiguration();
+checkRaspberryPiAdoptionConfiguration();
 $library = json_decode(file_get_contents($root . '/library.json'), true, 512, JSON_THROW_ON_ERROR);
 IPS\Kernel::reset();
 IPS\ModuleLoader::loadSingleModule($modulePath, $library['id']);
@@ -287,7 +327,10 @@ check($historyRows() === [], 'A new instance must have an empty error history.')
 check($initialForm['BrokerOverview']['caption'] === 'Mosquitto is not installed. · Autostart off', 'The initial overview must show the installation and autostart state.');
 check($initialForm['ActiveConnection']['caption'] === 'No active MQTT connection.', 'A fresh instance must show that it has no active connection.');
 check(isset($initialForm['Port'], $initialForm['AllowLan'], $initialForm['CheckPortButton'], $initialForm['InstallAndStartButton']), 'The port settings and their buttons must share one Symcon form scope.');
-check($initialForm['AdoptionPanel']['visible'] === WindowsBroker::isSupported(), 'Service adoption must be offered only on supported Windows systems.');
+check(
+    $initialForm['AdoptionPanel']['visible'] === (WindowsBroker::isSupported() || $interface->linuxTarget()[0] === 'Raspberry Pi'),
+    'Service adoption must be offered on Windows and Raspberry Pi only.'
+);
 check(IPS_GetProperty($instance, 'Port') === 1883, 'The default MQTT port is incorrect.');
 check(!IPS_GetProperty($instance, 'AllowLan') && !IPS_GetProperty($instance, 'AutoStart'), 'LAN access or autostart is enabled by default.');
 

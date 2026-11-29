@@ -2,6 +2,8 @@
 
 ## Neu
 
+- Auf Raspberry Pi OS übernimmt eine neue Broker-Instanz einen vorhandenen Mosquitto‑2.0-Systemdienst mit seiner Laufzeit, Passwortdatei und MQTT-Datenbank. Der übernommene Broker lässt sich über die Library aktualisieren und per Symcon-Vollbackup sichern und wiederherstellen.
+
 - Eine neue Broker-Instanz kann den vorhandenen Mosquitto‑2.1-Dienst unter Windows x64 übernehmen. Laufzeit, Zugangsdaten und MQTT-Daten werden in den Instanzordner kopiert und sind anschließend in Updates und Symcon-Vollbackups eingeschlossen.
 
 - Zwei Mosquitto-Instanzen können ausgewählte Topics über eine native MQTT‑5-Bridge in einer oder beiden Richtungen austauschen. Topic-Präfixe und Zugangsdaten lassen sich je Ziel konfigurieren.

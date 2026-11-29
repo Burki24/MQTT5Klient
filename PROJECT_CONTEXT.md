@@ -19,9 +19,15 @@ Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspbe
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
 
-Die [Übernahme eines vorhandenen Windows-Dienstes](docs/adr/0006-adopt-windows-broker.md) prüft den Dienst und migriert Daten sowie Laufzeit in den verwalteten Windows-Instanzordner. Die anschließende Wartung verwendet denselben Ablauf wie eine Neuinstallation.
+Die Übernahme prüft unter [Windows](docs/adr/0006-adopt-windows-broker.md) und auf dem [Raspberry Pi](docs/adr/0007-adopt-raspberry-pi-broker.md) den vorhandenen Dienst und überträgt die Laufzeit und MQTT-Daten in den verwalteten Instanzordner. Danach verwendet die Instanz den bestehenden Wartungsablauf.
 
 `php tests/run.php --symbox` prüft auf ARM64-Linux dieselben Abläufe über die Plattformkennung `SymBox`.
+
+### Übernahme eines vorhandenen Raspberry-Pi-Brokers
+
+In einer isolierten Debian-Bookworm-ARM64-VM lief der native Symcon-Kernel 9.0-830 mit der Plattformkennung `Raspberry Pi`. Die Formularaktionen übernahmen den regulären systemd-Dienst mit Mosquitto 2.0.11 am bisherigen Port. Die Programme und die Passwort-Hashdatei wurden bytegleich kopiert. Die Quellkonfiguration blieb bytegleich und der alte Dienst war danach maskiert. Bei einem belegten Port stellte die Übernahme dessen ursprünglichen Dienstzustand wieder her.
+
+Vor und nach dem Update auf die geprüfte Library-Laufzeit 2.1.4 wurde ein Vollbackup in einen leeren Symcon-Datenordner entpackt. `settings.json`, Passwortdatei, persistente Datenbank und Übernahmedaten waren nach dem Entpacken jeweils bytegleich. In beiden Fällen startete der Broker automatisch und lieferte die Retain-Nachricht aus. Nach dem zweiten Restore lieferte er auch die vor der Übernahme für eine persistente Sitzung zwischengespeicherte QoS-1-Nachricht aus. Praxistests mit `armhf` und physischer Raspberry-Pi-Hardware stehen für diesen Ablauf aus.
 
 ### Übernahme eines vorhandenen Windows-Brokers
 

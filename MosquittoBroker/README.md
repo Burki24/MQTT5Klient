@@ -26,6 +26,20 @@ Für den übernommenen Broker gelten danach die unten beschriebenen Wartungs- un
 
 Die Übernahme behält alle Konten aus der Passwortdatei. Wenn du später über **MQTT-Zugangsdaten festlegen** ein Konto speicherst, ersetzt dieses Konto die importierte Passwortdatei.
 
+## Vorhandenen Raspberry-Pi-Broker übernehmen
+
+Unter Raspberry Pi OS übernimmt eine neue **Mosquitto Broker**-Instanz einen regulären `mosquitto.service` aus dem Mosquitto‑2.0-Paket. Die Paketarchitektur muss zur Symcon-Installation passen (`arm64` oder `armhf`). Für die Übernahme muss der Symcon-Dienst als `root` laufen.
+
+1. Öffne **Vorhandenen Raspberry-Pi-Broker übernehmen** und klicke auf **Mosquitto-Dienst auf dem Raspberry Pi prüfen**. Die Vorschau zeigt Version, Port, LAN-Zugriff und Autostart.
+2. Speichere die angezeigten Einstellungen in der Symcon-Instanz. Klicke auf **Mosquitto übernehmen und starten** und bestätige das Stoppen des bisherigen Dienstes.
+3. Prüfe die aktiven Anschlussdaten. MQTT-Geräte und Anwendungen verwenden danach denselben MQTT-Port und dieselben Zugangsdaten.
+
+Unterstützt werden ein ausdrücklich konfigurierter IPv4-MQTT-Listener auf `127.0.0.1` oder `0.0.0.0`, die integrierte Datei-Persistenz in `/var/lib/mosquitto` und die Standard-Passwortdatei in `/etc/mosquitto`. Die Paketdatei `mosquitto.conf` kann Einstellungen aus `conf.d` einbinden. Für LAN-Zugriff ist eine Passwortdatei erforderlich. Weitere Listener, TLS, Plugins, bestehende Bridges und abweichende systemd-Units werden bei der Prüfung gemeldet. Nach der Übernahme kannst du neue MQTT‑5-Bridges in Symcon einrichten.
+
+Die Instanz kopiert die vorhandenen Broker-Programme, die Passwort-Hashdatei und die persistente Datenbank. Sie stoppt und maskiert den bisherigen Systemdienst. Seine Dateien bleiben als Rückfall erhalten. Bei einem Fehlschlag stellt das Modul den vorherigen Dienstzustand wieder her.
+
+Ein Symcon-Vollbackup enthält die übernommenen Programme und Daten. Bis zum ersten Update über die Library benötigt der Broker weiterhin die Systembibliotheken des installierten Raspberry-Pi-OS-Pakets. **Mosquitto aktualisieren** wechselt auf die geprüfte Laufzeit der Library. Bei aktiviertem Autostart startet der Broker auch nach dem Einspielen des Vollbackups.
+
 ## Betrieb
 
 - Die Betriebsübersicht zeigt die installierte Mosquitto-Version, die gespeicherte Autostart-Einstellung und die aktiven Anschlussdaten.
