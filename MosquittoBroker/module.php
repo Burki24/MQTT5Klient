@@ -20,6 +20,7 @@ class MosquittoBroker extends IPSModuleStrict
     private const OPERATION_FAILED = 206;
     private const MAINTAINING = 207;
     private const INCOMPLETE_INSTALLATION = 208;
+    private const ERROR_HISTORY_LIMIT = 10;
 
     public function Create(): void
     {
@@ -29,6 +30,7 @@ class MosquittoBroker extends IPSModuleStrict
         $this->RegisterPropertyBoolean('AutoStart', false);
         $this->RegisterAttributeBoolean('StartAfterInstall', false);
         $this->RegisterAttributeString('MaintenanceAction', '');
+        $this->RegisterAttributeString('ErrorHistory', '[]');
         $this->RegisterTimer('Install', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'RunInstall\', 0);');
         $this->RegisterTimer('Maintenance', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'RunMaintenance\', 0);');
         $this->RegisterTimer('CheckBroker', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'CheckBroker\', 0);');
@@ -71,6 +73,9 @@ class MosquittoBroker extends IPSModuleStrict
                 case 'UpdateButton':
                     $field['enabled'] = $broker?->canUpdate($version) ?? false;
                     break;
+                case 'ErrorHistoryPanel':
+                    $field['items'][0]['values'] = $this->errorHistoryRows($this->errorHistory());
+                    break;
             }
         }
         unset($field);
@@ -100,6 +105,10 @@ class MosquittoBroker extends IPSModuleStrict
 
     public function RequestAction(string $Ident, #[SensitiveParameter] mixed $Value): void
     {
+        if (is_string($Value) && in_array($Ident, ['CheckPort', 'InstallAndStart', 'TestConnection', 'SaveCredentials'], true)) {
+            $parameters = json_decode($Value, true);
+            $Value = is_array($parameters) ? $parameters : null;
+        }
         if ($Ident === 'TestConnection') {
             $this->UpdateFormField('TestPassword', 'value', '');
         }
@@ -109,6 +118,7 @@ class MosquittoBroker extends IPSModuleStrict
             return;
         }
         $lock = $this->lockName();
+        $operation = $Ident;
         $background = in_array($Ident, ['RunInstall', 'RunMaintenance', 'StartOnBoot', 'CheckBroker'], true);
         if (!IPS_SemaphoreEnter($lock, in_array($Ident, ['RunInstall', 'RunMaintenance'], true) ? 5000 : 100)) {
             if (!$background) {
@@ -263,7 +273,7 @@ class MosquittoBroker extends IPSModuleStrict
                 default:
                     throw new RuntimeException('Unknown broker action.');
             }
-            $this->updateStatus($broker);
+            $this->updateStatus($broker, $Ident === 'CheckBroker');
         } catch (Throwable $error) {
             $message = $this->operationMessage($error);
             if ($Ident === 'CheckPort') {
@@ -274,6 +284,7 @@ class MosquittoBroker extends IPSModuleStrict
                 echo $message;
                 return;
             }
+            $this->rememberError($operation, $message);
             $this->SetStatus(self::OPERATION_FAILED);
             $this->updateMaintenanceAvailability($broker, $broker->installedVersion());
             $this->UpdateFormField('ActiveConnection', 'caption', $this->activeConnectionCaption($broker));
@@ -309,11 +320,14 @@ class MosquittoBroker extends IPSModuleStrict
         return [IPS_GetKernelPlatform(), IPS_GetKernelArchitecture()];
     }
 
-    private function updateStatus(Broker $broker): void
+    private function updateStatus(Broker $broker, bool $monitor): void
     {
         $this->UpdateFormField('OperationMessage', 'caption', '');
         $version = $broker->installedVersion();
         $running = $broker->isRunning();
+        if ($monitor && !$running && $this->GetTimerInterval('CheckBroker') > 0) {
+            $this->rememberError('CheckBroker', $this->Translate('Mosquitto stopped unexpectedly.'));
+        }
         $this->updateMaintenanceAvailability($broker, $version);
         $this->UpdateFormField('ActiveConnection', 'caption', $this->connectionCaption($running ? $broker->appliedListener() : null));
         $this->SetTimerInterval('CheckBroker', $running ? 30000 : 0);
@@ -325,7 +339,9 @@ class MosquittoBroker extends IPSModuleStrict
             $config = $broker->configuration($this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
         } catch (RuntimeException $error) {
             $this->SetStatus(self::INVALID_CONFIGURATION);
-            $this->UpdateFormField('OperationMessage', 'caption', $this->Translate($error->getMessage()));
+            $message = $this->operationMessage($error);
+            $this->rememberError('Configuration', $message);
+            $this->UpdateFormField('OperationMessage', 'caption', $message);
             return;
         }
         if ($running && $config !== $broker->appliedConfiguration()) {
@@ -393,7 +409,54 @@ class MosquittoBroker extends IPSModuleStrict
         if ($error instanceof PortUnavailableException && $error->suggestedPort !== null) {
             return sprintf($this->Translate('MQTT port %d is unavailable. Try port %d.'), $error->port, $error->suggestedPort);
         }
-        return $this->Translate($error instanceof RuntimeException ? $error->getMessage() : 'The broker operation failed.');
+        $locale = json_decode(file_get_contents(__DIR__ . '/locale.json'), true, 512, JSON_THROW_ON_ERROR);
+        $message = $error->getMessage();
+        // Only store and display messages defined by this module, never raw tool output or exception details.
+        return $this->Translate(isset($locale['translations']['de'][$message]) ? $message : 'The broker operation failed.');
+    }
+
+    private function rememberError(string $operation, string $message): void
+    {
+        $action = match ($operation) {
+            'Install', 'InstallAndStart', 'RunInstall' => 'Installation',
+            'Start'                                    => 'Start / apply configuration',
+            'StartOnBoot'                              => 'Autostart',
+            'Stop'                                     => 'Stop',
+            'Repair'                                   => 'Repair Mosquitto',
+            'Update'                                   => 'Update Mosquitto',
+            'SaveCredentials'                          => 'Save credentials',
+            'Configuration'                            => 'Configuration',
+            default                                    => 'Broker status'
+        };
+        $history = $this->errorHistory();
+        if (($history[0]['action'] ?? null) === $action && ($history[0]['message'] ?? null) === $message) {
+            return;
+        }
+        array_unshift($history, ['time' => time(), 'action' => $action, 'message' => $message]);
+        $history = array_slice($history, 0, self::ERROR_HISTORY_LIMIT);
+        $this->WriteAttributeString('ErrorHistory', json_encode($history, JSON_THROW_ON_ERROR));
+        $this->UpdateFormField('ErrorHistory', 'values', json_encode($this->errorHistoryRows($history), JSON_THROW_ON_ERROR));
+    }
+
+    private function errorHistory(): array
+    {
+        $history = json_decode($this->ReadAttributeString('ErrorHistory'), true);
+        if (!is_array($history)) {
+            return [];
+        }
+        return array_values(array_filter(
+            array_slice($history, 0, self::ERROR_HISTORY_LIMIT),
+            static fn ($entry): bool => is_array($entry) && is_int($entry['time'] ?? null) && is_string($entry['action'] ?? null) && is_string($entry['message'] ?? null)
+        ));
+    }
+
+    private function errorHistoryRows(array $history): array
+    {
+        return array_map(fn (array $entry): array => [
+            'time'    => date('Y-m-d H:i:s', $entry['time']),
+            'action'  => $this->Translate($entry['action']),
+            'message' => $entry['message']
+        ], $history);
     }
 
     private function stopForShutdown(): void
@@ -406,7 +469,9 @@ class MosquittoBroker extends IPSModuleStrict
         try {
             $broker->stop();
         } catch (RuntimeException $error) {
-            $this->LogMessage($this->Translate($error->getMessage()), KL_ERROR);
+            $message = $this->operationMessage($error);
+            $this->rememberError('Stop', $message);
+            $this->LogMessage($message, KL_ERROR);
         } finally {
             IPS_SemaphoreLeave($lock);
         }

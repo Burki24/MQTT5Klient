@@ -2,6 +2,7 @@
 
 ## Neu
 
+- Die Instanz zeigt die letzten zehn Betriebsfehler mit Zeit, Aktion und Meldung in einer Fehlerhistorie.
 - Die Konsole kann Mosquitto reparieren und auf eine neuere geprüfte Version aktualisieren. Bei einem fehlgeschlagenen Start stellt das Modul die bisherige Broker-Version und MQTT-Datenbank wieder her.
 - Die Betriebsübersicht zeigt die Mosquitto-Version und den gespeicherten Autostart. Der MQTT-Verbindungstest unterscheidet einen nicht erreichbaren Port von einer abgelehnten Anmeldung.
 - Die Instanz **Mosquitto Broker** installiert unter Windows x64 einen lokalen MQTT-Broker und verwaltet Port, Netzwerkzugriff, Zugangsdaten, Start, Stopp und Autostart direkt aus der Symcon-Konsole.
@@ -9,3 +10,8 @@
 - Auf einer SymBox mit `arm64` lässt sich Mosquitto ebenfalls direkt aus der Symcon-Konsole installieren, konfigurieren, starten und stoppen. Autostart ist über die Instanz einstellbar.
 - Die Konsole installiert und startet Mosquitto mit einer Aktion, schlägt bei einem nicht verfügbaren MQTT-Port eine Alternative vor und zeigt die tatsächlich aktiven Anschlussdaten an.
 - Der Modulquellcode steht unter der PolyForm Noncommercial License 1.0.0.
+
+## Fixes
+
+- Portprüfung, Installation mit Start, Speichern von MQTT-Zugangsdaten und der MQTT-Verbindungstest lassen sich unter Symcon 9.0 über das Formular ausführen.
+- Unter Linux korrigiert Mosquitto beim Start die Dateirechte für Zugangsdaten und MQTT-Daten nach dem Einspielen eines Symcon-Vollbackups.

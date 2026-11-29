@@ -24,9 +24,16 @@ Die Instanz installiert und verwaltet einen lokalen Eclipse-Mosquitto-Broker fü
 
 ## Wartung
 
+- **Fehlerhistorie** zeigt bis zu zehn Betriebsfehler mit Zeit, Aktion und Meldung. Aufeinanderfolgende identische Meldungen erscheinen einmal. Die Historie wird in der Symcon-Instanz gespeichert.
 - **Mosquitto reparieren** ersetzt beschädigte oder fehlende Programmdateien einer vorhandenen Installation durch das geprüfte Paket des Moduls.
 - **Mosquitto aktualisieren** ist verfügbar, wenn das Modul eine neuere Broker-Version bereitstellt. Die Aktion installiert und startet die neuere Version.
 - Einstellungen, Zugangsdaten und die gespeicherte MQTT-Datenbank bleiben erhalten. Scheitert der Start des Updates, stellt das Modul den vorherigen Stand wieder her und startet die bisherige Version.
+
+## Datensicherung
+
+Verwende ein vollständiges Symcon-Backup für die Wiederherstellung auf derselben Plattform. Die tägliche Sicherung von `settings.json` enthält die Instanzeinstellungen und die Fehlerhistorie. Das MQTT-Konto mit Passwort-Hash und die persistente MQTT-Datenbank liegen im Ordner `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis und werden vom Vollbackup erfasst. Die Datenbank enthält unter anderem Retain-Nachrichten und persistente Sitzungen samt gespeicherten Nachrichten. [Symcon-Dokumentation zur Datensicherung](https://www.symcon.de/de/service/dokumentation/datensicherung/)
+
+Stoppe Mosquitto vor dem Backup über **Stoppen**, damit der Broker seine Datenbank auf den aktuellen Stand schreibt. Erstelle und spiele das Vollbackup nach der Anleitung für dein System ein. Bei aktiviertem Autostart startet der wiederhergestellte Broker mit Symcon. [Backup erstellen](https://www.symcon.de/de/service/dokumentation/datensicherung/backup-erstellen/) · [Backup einspielen](https://www.symcon.de/de/service/dokumentation/datensicherung/backup-einspielen/)
 
 ## Lizenz
 

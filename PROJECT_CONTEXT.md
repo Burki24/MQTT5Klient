@@ -9,6 +9,7 @@ Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspbe
 - [Modul](MosquittoBroker/module.php) bindet das Formular an `RequestAction`, serialisiert Aktionen und verwaltet Instanzstatus, Autostart und Timer.
 - [Broker](MosquittoBroker/Broker.php) enthält den gemeinsamen Ablauf für Installation, Konfiguration und Zugangsdaten. Die Laufzeitdateien und Prozesse verwalten [Windows-Broker](MosquittoBroker/WindowsBroker.php) und [Linux-Broker](MosquittoBroker/LinuxBroker.php).
 - `Port`, `AllowLan` und `AutoStart` sind persistente Symcon-Eigenschaften. Die Zugangsdaten werden über eine Formularaktion gesetzt. Der Broker legt nur den Passwort-Hash ab.
+- Das Symcon-Attribut `ErrorHistory` verwaltet bis zu zehn Betriebsfehler je Instanz. Ein Vollbackup erfasst dieses Attribut und die Eigenschaften in `settings.json` sowie `credentials` und die Mosquitto-Datenbank im Instanzordner. Beim Linux-Start bereitet das Modul die Broker-Dateirechte auch nach einem ZIP-Restore erneut vor.
 - Die Programmdaten liegen unter `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis. Der Ablagepfad grenzt auch die Prozessverwaltung auf diese Instanz ein.
 - Die Architekturentscheidungen beschreiben die lokale Installation für [Windows](docs/adr/0001-managed-windows-broker.md), [Raspberry Pi](docs/adr/0002-managed-raspberry-pi-broker.md) und [SymOS](docs/adr/0003-managed-symos-broker.md) sowie die [Wartung der Broker-Laufzeit](docs/adr/0004-managed-broker-maintenance.md).
 
@@ -17,6 +18,8 @@ Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspbe
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
 
 `php tests/run.php --symbox` prüft auf ARM64-Linux dieselben Abläufe über die Plattformkennung `SymBox`. Der Praxistest unter SymOS 9 auf einer physischen SymBox steht aus.
+
+Das Vollbackup wurde mit Symcon 9.0-830 für Raspberry Pi `arm64` in einer isolierten ARM64-VM geprüft. Nach geordnetem Broker-Stopp waren `settings.json`, die Zugangsdaten und die MQTT-Datenbank im ZIP enthalten und beim Entpacken bytegleich. Der wiederhergestellte Broker startete automatisch, akzeptierte die vorhandenen Zugangsdaten und lieferte eine Retain-Nachricht sowie eine während einer getrennten persistenten MQTT-3.1.1-Sitzung gespeicherte QoS-1-Nachricht. Ein vollständiger Restore unter Windows und über die Backup-Oberfläche einer physischen SymBox wurde dabei nicht geprüft.
 
 ### Automatische Versionsmetadaten
 

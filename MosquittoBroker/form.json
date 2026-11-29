@@ -31,7 +31,7 @@
             "type": "Button",
             "name": "CheckPortButton",
             "caption": "Check MQTT port",
-            "onClick": "IPS_RequestAction($id, 'CheckPort', ['port' => $Port, 'allowLan' => $AllowLan]);"
+            "onClick": "IPS_RequestAction($id, 'CheckPort', json_encode(['port' => $Port, 'allowLan' => $AllowLan]));"
         },
         {
             "type": "Label",
@@ -42,7 +42,7 @@
             "type": "Button",
             "name": "InstallAndStartButton",
             "caption": "Install and start Mosquitto",
-            "onClick": "IPS_RequestAction($id, 'InstallAndStart', ['port' => $Port, 'allowLan' => $AllowLan]);"
+            "onClick": "IPS_RequestAction($id, 'InstallAndStart', json_encode(['port' => $Port, 'allowLan' => $AllowLan]));"
         },
         {
             "type": "Label",
@@ -75,7 +75,7 @@
                 "buttons": [
                     {
                         "caption": "Test connection",
-                        "onClick": "IPS_RequestAction($id, 'TestConnection', ['username' => $TestUsername, 'password' => $TestPassword]);"
+                        "onClick": "IPS_RequestAction($id, 'TestConnection', json_encode(['username' => $TestUsername, 'password' => $TestPassword]));"
                     }
                 ]
             }
@@ -100,7 +100,7 @@
                 "buttons": [
                     {
                         "caption": "Save credentials",
-                        "onClick": "IPS_RequestAction($id, 'SaveCredentials', ['username' => $Username, 'password' => $Password]);"
+                        "onClick": "IPS_RequestAction($id, 'SaveCredentials', json_encode(['username' => $Username, 'password' => $Password]));"
                     }
                 ]
             }
@@ -135,6 +135,38 @@
             "enabled": false,
             "confirm": "Install the newer version and start the broker?",
             "onClick": "IPS_RequestAction($id, 'Update', 0);"
+        },
+        {
+            "type": "ExpansionPanel",
+            "name": "ErrorHistoryPanel",
+            "caption": "Error history",
+            "items": [
+                {
+                    "type": "List",
+                    "name": "ErrorHistory",
+                    "rowCount": 5,
+                    "add": false,
+                    "delete": false,
+                    "columns": [
+                        {
+                            "caption": "Time",
+                            "name": "time",
+                            "width": "155px"
+                        },
+                        {
+                            "caption": "Operation",
+                            "name": "action",
+                            "width": "180px"
+                        },
+                        {
+                            "caption": "Message",
+                            "name": "message",
+                            "width": "auto"
+                        }
+                    ],
+                    "values": []
+                }
+            ]
         }
     ],
     "status": [

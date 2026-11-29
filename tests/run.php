@@ -24,7 +24,7 @@ function mqttConnectionTest(int $instance, string $username = '', #[SensitivePar
 {
     ob_start();
     try {
-        IPS_RequestAction($instance, 'TestConnection', ['username' => $username, 'password' => $password]);
+        IPS_RequestAction($instance, 'TestConnection', json_encode(['username' => $username, 'password' => $password], JSON_THROW_ON_ERROR));
         return (string) ob_get_contents();
     } finally {
         ob_end_clean();
@@ -233,6 +233,12 @@ $formFields = static fn (): array => array_column(
     'name'
 );
 $initialForm = $formFields();
+$historyRows = static fn (): array => array_column(
+    json_decode($interface->GetConfigurationForm(), true, 512, JSON_THROW_ON_ERROR)['actions'],
+    null,
+    'name'
+)['ErrorHistoryPanel']['items'][0]['values'];
+check($historyRows() === [], 'A new instance must have an empty error history.');
 check($initialForm['BrokerOverview']['caption'] === 'Mosquitto is not installed. · Autostart off', 'The initial overview must show the installation and autostart state.');
 check($initialForm['ActiveConnection']['caption'] === 'No active MQTT connection.', 'A fresh instance must show that it has no active connection.');
 check(isset($initialForm['Port'], $initialForm['AllowLan'], $initialForm['CheckPortButton'], $initialForm['InstallAndStartButton']), 'The port settings and their buttons must share one Symcon form scope.');
@@ -256,6 +262,24 @@ check(!file_exists($runtimeDirectory), 'The test requires a fresh, isolated brok
 $broker = $architecture === '' ? new WindowsBroker($runtimeDirectory) : new LinuxBroker($runtimeDirectory, $architecture);
 try {
     check(statusIs($instance, 202), 'A new instance must report that Mosquitto is missing.');
+    ob_start();
+    IPS_RequestAction($instance, 'Start', 0);
+    IPS_RequestAction($instance, 'Start', 0);
+    ob_end_clean();
+    $history = $historyRows();
+    check(count($history) === 1 && $history[0]['message'] === 'Install Mosquitto before starting the broker.', 'Repeated identical failures must share one entry.');
+    ob_start();
+    for ($attempt = 0; $attempt < 12; $attempt++) {
+        IPS_RequestAction($instance, $attempt % 2 === 0 ? 'Repair' : 'Start', 0);
+    }
+    $secret = bin2hex(random_bytes(12));
+    IPS_RequestAction($instance, 'SaveCredentials', ['username' => 'mqtt-test', 'password' => $secret]);
+    ob_end_clean();
+    $history = $historyRows();
+    check(count($history) === 10 && $history[0]['action'] === 'Save credentials', 'The history must retain the ten latest entries in descending order.');
+    check(!str_contains(json_encode($history), $secret), 'The error history must not contain passwords.');
+    check(json_decode($interface->formUpdates['ErrorHistory']['values'], true) === $history, 'The open and reopened forms must show the same history.');
+    IPS_RequestAction($instance, 'CheckBroker', 0);
     check($initialForm['InstallAndStartButton']['visible'], 'A new instance must offer the combined install and start action.');
     if ($architecture !== '') {
         mkdir($runtimeDirectory . '/runtime', 0700, true);
@@ -285,9 +309,9 @@ try {
     IPS_SetProperty($instance, 'Port', (int) $suggestion[1]);
     IPS_ApplyChanges($instance);
     $settings = ['port' => (int) $suggestion[1], 'allowLan' => false];
-    IPS_RequestAction($instance, 'CheckPort', $settings);
+    IPS_RequestAction($instance, 'CheckPort', json_encode($settings, JSON_THROW_ON_ERROR));
     check($interface->formUpdates['PortMessage']['caption'] === "MQTT port {$settings['port']} is available.", 'The port check rejected the free port.');
-    IPS_RequestAction($instance, 'InstallAndStart', $settings);
+    IPS_RequestAction($instance, 'InstallAndStart', json_encode($settings, JSON_THROW_ON_ERROR));
     check(statusIs($instance, 203), 'The combined action must queue the installation.');
     IPS_RequestAction($instance, 'RunInstall', 0);
     $port = $settings['port'];
@@ -354,7 +378,7 @@ try {
     fclose(mqttConnect($port, 5));
 
     $password = bin2hex(random_bytes(42));
-    IPS_RequestAction($instance, 'SaveCredentials', ['username' => 'mqtt-test', 'password' => $password]);
+    IPS_RequestAction($instance, 'SaveCredentials', json_encode(['username' => 'mqtt-test', 'password' => $password], JSON_THROW_ON_ERROR));
     check($broker->hasCredentials() && statusIs($instance, 205), 'Saved credentials need to mark the running configuration as pending.');
     check(!str_contains(file_get_contents($runtimeDirectory . '/credentials'), $password), 'The password file contains plaintext.');
     check(!str_contains(IPS_GetConfiguration($instance), $password), 'The module properties contain the MQTT password.');

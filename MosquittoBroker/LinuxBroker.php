@@ -117,6 +117,12 @@ final class LinuxBroker extends Broker
                 || !@chgrp($data, $gid) || !@chown($data, $uid)) {
                 throw new RuntimeException('The broker data directory could not be prepared.');
             }
+            $database = $this->persistenceFile();
+            if (is_link($database) || (file_exists($database) && (
+                !is_file($database) || !@lchown($database, $uid) || !@lchgrp($database, $gid)
+            ))) {
+                throw new RuntimeException('The broker data directory could not be prepared.');
+            }
         }
         if (!@chmod($data, 0700)) {
             throw new RuntimeException('The broker data directory could not be prepared.');
@@ -214,6 +220,8 @@ final class LinuxBroker extends Broker
 
     protected function launch(int $port): void
     {
+        // A ZIP backup can restore files under the account that extracted it.
+        $this->prepareDirectory();
         // The shell records the child PID before returning. All command arguments are passed separately.
         $this->run([
             '/bin/sh', '-c', <<<'SH'
