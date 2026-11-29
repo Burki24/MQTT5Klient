@@ -44,13 +44,17 @@ class MosquittoBroker extends IPSModuleStrict
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 512, JSON_THROW_ON_ERROR);
         $broker = $this->broker();
+        $version = $broker?->installedVersion();
         foreach ($form['elements'] as &$field) {
             switch ($field['name'] ?? '') {
+                case 'BrokerOverview':
+                    $field['caption'] = $this->overviewCaption($version);
+                    break;
                 case 'ActiveConnection':
                     $field['caption'] = $this->activeConnectionCaption($broker);
                     break;
                 case 'InstallAndStartButton':
-                    $field['visible'] = $broker !== null && !$broker->isInstalled();
+                    $field['visible'] = $broker !== null && $version !== Broker::VERSION;
                     break;
             }
         }
@@ -82,6 +86,9 @@ class MosquittoBroker extends IPSModuleStrict
 
     public function RequestAction(string $Ident, #[SensitiveParameter] mixed $Value): void
     {
+        if ($Ident === 'TestConnection') {
+            $this->UpdateFormField('TestPassword', 'value', '');
+        }
         $broker = $this->broker();
         if ($broker === null) {
             $this->SetStatus(self::NOT_SUPPORTED);
@@ -150,6 +157,15 @@ class MosquittoBroker extends IPSModuleStrict
                     $this->UpdateFormField('PortMessage', 'caption', sprintf($this->Translate($message), $port));
                     return;
 
+                case 'TestConnection':
+                    $username = is_array($Value) ? ($Value['username'] ?? null) : null;
+                    $password = is_array($Value) ? ($Value['password'] ?? null) : null;
+                    if (!is_string($username) || !is_string($password)) {
+                        throw new RuntimeException('Enter valid MQTT test credentials or leave both fields empty.');
+                    }
+                    echo $this->Translate($broker->testConnection($username, $password));
+                    return;
+
                 case 'SaveCredentials':
                     if (!is_array($Value)) {
                         throw new RuntimeException('Enter an MQTT username and password.');
@@ -191,9 +207,15 @@ class MosquittoBroker extends IPSModuleStrict
                 $this->UpdateFormField('PortMessage', 'caption', $message);
                 return;
             }
+            if ($Ident === 'TestConnection') {
+                echo $message;
+                return;
+            }
             $this->SetStatus(self::OPERATION_FAILED);
+            $version = $broker->installedVersion();
+            $this->UpdateFormField('BrokerOverview', 'caption', $this->overviewCaption($version));
             $this->UpdateFormField('ActiveConnection', 'caption', $this->activeConnectionCaption($broker));
-            $this->UpdateFormField('InstallAndStartButton', 'visible', !$broker->isInstalled());
+            $this->UpdateFormField('InstallAndStartButton', 'visible', $version !== Broker::VERSION);
             $this->UpdateFormField('OperationMessage', 'caption', $message);
             if (in_array($Ident, ['RunInstall', 'CheckBroker'], true)) {
                 $this->LogMessage($message, KL_ERROR);
@@ -229,8 +251,10 @@ class MosquittoBroker extends IPSModuleStrict
     private function updateStatus(Broker $broker): void
     {
         $this->UpdateFormField('OperationMessage', 'caption', '');
-        $installed = $broker->isInstalled();
+        $version = $broker->installedVersion();
+        $installed = $version === Broker::VERSION;
         $running = $broker->isRunning();
+        $this->UpdateFormField('BrokerOverview', 'caption', $this->overviewCaption($version));
         $this->UpdateFormField('InstallAndStartButton', 'visible', !$installed);
         $this->UpdateFormField('ActiveConnection', 'caption', $this->connectionCaption($running ? $broker->appliedListener() : null));
         $this->SetTimerInterval('CheckBroker', $running ? 30000 : 0);
@@ -259,6 +283,15 @@ class MosquittoBroker extends IPSModuleStrict
         } catch (RuntimeException) {
             return $this->Translate('The active MQTT connection could not be determined.');
         }
+    }
+
+    private function overviewCaption(?string $version): string
+    {
+        $brokerVersion = $version === null
+            ? $this->Translate('Mosquitto is not installed.')
+            : sprintf($this->Translate('Mosquitto version %s'), $version);
+        $autostart = $this->ReadPropertyBoolean('AutoStart') ? 'Autostart on' : 'Autostart off';
+        return $brokerVersion . ' · ' . $this->Translate($autostart);
     }
 
     private function connectionCaption(?array $listener): string

@@ -11,6 +11,8 @@ Die Instanz installiert und verwaltet einen lokalen Eclipse-Mosquitto-Broker fü
 
 ## Betrieb
 
+- Die Betriebsübersicht zeigt die installierte Mosquitto-Version, die gespeicherte Autostart-Einstellung und die aktiven Anschlussdaten.
+- **MQTT-Verbindung testen** verbindet sich vom Symcon-Server aus mit dem aktiven Broker. Gib für einen Test mit Anmeldung Benutzername und Passwort ein. Lasse beide Felder leer, um anonymen Zugriff zu testen. Das Ergebnis unterscheidet eine erfolgreiche Verbindung, einen nicht erreichbaren MQTT-Port und eine abgelehnte Anmeldung. Das Modul speichert das Testpasswort nicht.
 - **MQTT-Zugangsdaten festlegen** speichert ein Benutzerkonto. Der Name darf bis zu 64 Zeichen aus Buchstaben, Ziffern und `_.@-` enthalten und beginnt ohne Bindestrich. Das Passwort besteht aus 12 bis 128 druckbaren ASCII-Zeichen ohne Leerzeichen am Anfang oder Ende. Solange kein Konto eingerichtet ist, erlaubt der Broker lokale Verbindungen ohne Anmeldung. Ein gespeichertes Konto gilt nach dem Anwenden auch für lokale Verbindungen.
 - Mosquitto prüft beim Zustellen gespeicherter Retain-Nachrichten weiterhin die Berechtigung des ursprünglichen Absenders. Zuvor anonym gesendete Retain-Nachrichten können nach Aktivierung der Anmeldung ausbleiben. Der Absender kann sie mit dem neuen Konto erneut veröffentlichen. [Mosquitto-Konfiguration](https://mosquitto.org/man/mosquitto-conf-5.html)
 - Mit aktiviertem LAN-Zugriff lauscht der Broker auf allen IPv4-Schnittstellen. Der MQTT-Port verwendet unverschlüsseltes TCP. Die Erreichbarkeit hängt von der Firewall des Systems ab.

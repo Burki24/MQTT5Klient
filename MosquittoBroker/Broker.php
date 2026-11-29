@@ -23,17 +23,23 @@ abstract class Broker
 
     public function isInstalled(): bool
     {
+        return $this->installedVersion() === self::VERSION;
+    }
+
+    public function installedVersion(): ?string
+    {
         clearstatcache();
         $runtime = $this->directory . '/' . $this->runtimeName();
-        if (@file_get_contents($runtime . '/version') !== self::VERSION) {
-            return false;
+        $version = @file_get_contents($runtime . '/version');
+        if ($version === false || preg_match('/\A\d+\.\d+\.\d+\z/', $version) !== 1) {
+            return null;
         }
         foreach ($this->runtimeFiles() as $file) {
             if (!is_file($runtime . '/' . $file)) {
-                return false;
+                return null;
             }
         }
-        return true;
+        return $version;
     }
 
     public function install(): void
@@ -161,6 +167,41 @@ abstract class Broker
         }
         $this->requireAvailablePort($port, $allowLan);
         return false;
+    }
+
+    public function testConnection(string $username, #[\SensitiveParameter] string $password): string
+    {
+        if (strlen($username) > 64 || !mb_check_encoding($username, 'UTF-8') || str_contains($username, "\0")
+            || strlen($password) > 128 || ($username === '' && $password !== '')) {
+            throw new RuntimeException('Enter valid MQTT test credentials or leave both fields empty.');
+        }
+        $listener = $this->appliedListener();
+        if ($listener === null || !$this->isRunning()) {
+            return 'The MQTT port of this broker is unreachable.';
+        }
+        $socket = @stream_socket_client('tcp://127.0.0.1:' . $listener['port'], $code, $error, 1.0);
+        if ($socket === false) {
+            return 'The MQTT port of this broker is unreachable.';
+        }
+        try {
+            stream_set_timeout($socket, 2);
+            $packet = $this->connectionTestPacket($username, $password);
+            $response = @fwrite($socket, $packet) === strlen($packet) ? @stream_get_contents($socket, 4) : false;
+            if ($response === false || strlen($response) !== 4 || !str_starts_with($response, "\x20\x02\x00")) {
+                return 'The port is reachable, but no valid MQTT response was received.';
+            }
+            if ($response[3] === "\x00") {
+                @fwrite($socket, "\xe0\x00");
+                return 'MQTT connection successful.';
+            }
+            return match (ord($response[3])) {
+                4, 5    => 'The MQTT port is reachable, but the broker rejected the login.',
+                1, 2, 3 => 'The MQTT port is reachable, but the broker refused the connection.',
+                default => 'The port is reachable, but no valid MQTT response was received.'
+            };
+        } finally {
+            fclose($socket);
+        }
     }
 
     public function start(int $port, bool $allowLan): void
@@ -375,6 +416,20 @@ abstract class Broker
             return null;
         }
         return ['port' => (int) $match[1], 'address' => $match[2]];
+    }
+
+    private function connectionTestPacket(string $username, #[\SensitiveParameter] string $password): string
+    {
+        // MQTT 3.1.1 CONNECT with Clean Session and a dedicated random client ID.
+        $clientId = 'symcontest' . bin2hex(random_bytes(6));
+        $flags = $username === '' ? "\x02" : "\xc2";
+        $body = "\x00\x04MQTT\x04" . $flags . "\x00\x05" . pack('n', strlen($clientId)) . $clientId;
+        if ($username !== '') {
+            $body .= pack('n', strlen($username)) . $username . pack('n', strlen($password)) . $password;
+        }
+        $length = strlen($body);
+        $encodedLength = $length < 128 ? chr($length) : chr(($length & 127) | 128) . chr($length >> 7);
+        return "\x10" . $encodedLength . $body;
     }
 
     private function directoryExists(string $path): bool

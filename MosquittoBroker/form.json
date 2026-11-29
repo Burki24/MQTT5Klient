@@ -2,6 +2,11 @@
     "elements": [
         {
             "type": "Label",
+            "name": "BrokerOverview",
+            "caption": ""
+        },
+        {
+            "type": "Label",
             "name": "ActiveConnection",
             "caption": "No active MQTT connection."
         },
@@ -46,6 +51,35 @@
         }
     ],
     "actions": [
+        {
+            "type": "PopupButton",
+            "caption": "Test MQTT connection",
+            "popup": {
+                "caption": "Test MQTT connection",
+                "items": [
+                    {
+                        "type": "Label",
+                        "caption": "Leave both fields empty to test anonymous access."
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "TestUsername",
+                        "caption": "Username"
+                    },
+                    {
+                        "type": "PasswordTextBox",
+                        "name": "TestPassword",
+                        "caption": "Password"
+                    }
+                ],
+                "buttons": [
+                    {
+                        "caption": "Test connection",
+                        "onClick": "IPS_RequestAction($id, 'TestConnection', ['username' => $TestUsername, 'password' => $TestPassword]);"
+                    }
+                ]
+            }
+        },
         {
             "type": "PopupButton",
             "caption": "Set MQTT credentials",

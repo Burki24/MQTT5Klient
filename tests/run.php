@@ -20,6 +20,17 @@ function statusIs(int $instance, int $status): bool
     return IPS_GetInstance($instance)['InstanceStatus'] === $status;
 }
 
+function mqttConnectionTest(int $instance, string $username = '', #[SensitiveParameter] string $password = ''): string
+{
+    ob_start();
+    try {
+        IPS_RequestAction($instance, 'TestConnection', ['username' => $username, 'password' => $password]);
+        return (string) ob_get_contents();
+    } finally {
+        ob_end_clean();
+    }
+}
+
 function availablePort(): array
 {
     $listener = stream_socket_server('tcp://127.0.0.1:0');
@@ -135,6 +146,7 @@ $formFields = static fn (): array => array_column(
     'name'
 );
 $initialForm = $formFields();
+check($initialForm['BrokerOverview']['caption'] === 'Mosquitto is not installed. · Autostart off', 'The initial overview must show the installation and autostart state.');
 check($initialForm['ActiveConnection']['caption'] === 'No active MQTT connection.', 'A fresh instance must show that it has no active connection.');
 check(isset($initialForm['Port'], $initialForm['AllowLan'], $initialForm['CheckPortButton'], $initialForm['InstallAndStartButton']), 'The port settings and their buttons must share one Symcon form scope.');
 check(IPS_GetProperty($instance, 'Port') === 1883, 'The default MQTT port is incorrect.');
@@ -195,6 +207,8 @@ try {
     check($broker->isInstalled() && statusIs($instance, IS_ACTIVE), 'The installation timer must install and start the broker.');
     check($interface->formUpdates['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port", 'The open form must display the active listener after installation.');
     $runningForm = $formFields();
+    $overview = 'Mosquitto version ' . Broker::VERSION;
+    check($runningForm['BrokerOverview']['caption'] === "$overview · Autostart off" && $interface->formUpdates['BrokerOverview']['caption'] === "$overview · Autostart off", 'The open and reopened forms must show the installed version.');
     check($runningForm['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port" && !$runningForm['InstallAndStartButton']['visible'], 'The reopened form must display the active listener and hide the completed installation action.');
     IPS_RequestAction($instance, 'CheckPort', $settings);
     check($interface->formUpdates['PortMessage']['caption'] === "MQTT port $port is in use by this broker.", 'The broker must recognize its own listener when checking a port.');
@@ -239,6 +253,7 @@ try {
     IPS_ApplyChanges($instance);
     check(statusIs($instance, 205), 'A saved port change must be indicated while the current broker is running.');
     check($formFields()['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port", 'The form must keep displaying the running port while a saved change is pending.');
+    check(mqttConnectionTest($instance) === 'MQTT connection successful.' && statusIs($instance, 205), 'The anonymous connection test must use the active port and preserve the pending status.');
     ob_start();
     IPS_RequestAction($instance, 'Start', 0);
     $operation = ob_get_clean();
@@ -251,13 +266,17 @@ try {
     check(statusIs($instance, IS_ACTIVE) && $interface->formUpdates['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port", 'A successful port change must update the displayed listener.');
     fclose(mqttConnect($port, 5));
 
-    $password = 'Local-test-' . bin2hex(random_bytes(12));
+    $password = bin2hex(random_bytes(42));
     IPS_RequestAction($instance, 'SaveCredentials', ['username' => 'mqtt-test', 'password' => $password]);
     check($broker->hasCredentials() && statusIs($instance, 205), 'Saved credentials need to mark the running configuration as pending.');
     check(!str_contains(file_get_contents($runtimeDirectory . '/credentials'), $password), 'The password file contains plaintext.');
     check(!str_contains(IPS_GetConfiguration($instance), $password), 'The module properties contain the MQTT password.');
     IPS_RequestAction($instance, 'Start', 0);
     check(statusIs($instance, IS_ACTIVE), 'The broker did not restart with the saved credentials.');
+    $rejected = 'The MQTT port is reachable, but the broker rejected the login.';
+    check(mqttConnectionTest($instance) === $rejected && mqttConnectionTest($instance, 'mqtt-test', 'incorrect-test-password') === $rejected, 'The connection test must report rejected anonymous and incorrect logins.');
+    check(mqttConnectionTest($instance, 'mqtt-test', $password) === 'MQTT connection successful.', 'The connection test must accept valid credentials with a multi-byte MQTT packet length.');
+    check(statusIs($instance, IS_ACTIVE) && $interface->formUpdates['TestPassword']['value'] === '', 'The connection test must clear the password field and preserve the running status.');
     fclose(mqttConnect($port, 5, '', '', false));
     fclose(mqttConnect($port, 5, 'mqtt-test', 'incorrect-test-password', false));
     $publisher = mqttConnect($port, 4, 'mqtt-test', $password);
@@ -272,6 +291,7 @@ try {
     IPS_RequestAction($instance, 'Stop', 0);
     check(statusIs($instance, IS_INACTIVE) && !$broker->isRunning(), 'The Stop action did not shut down the broker.');
     check($formFields()['ActiveConnection']['caption'] === 'No active MQTT connection.', 'A stopped instance must no longer display an active connection.');
+    check(mqttConnectionTest($instance, 'mqtt-test', $password) === 'The MQTT port of this broker is unreachable.' && statusIs($instance, IS_INACTIVE), 'The connection test must distinguish a stopped broker from a rejected login.');
     if ($architecture !== '') {
         file_put_contents($runtimeDirectory . '/broker.pid', (string) getmypid());
         check(!$broker->isRunning(), 'The broker mistook a recycled PID for its running process.');
@@ -280,6 +300,7 @@ try {
     }
     IPS_SetProperty($instance, 'AutoStart', true);
     IPS_ApplyChanges($instance);
+    check($formFields()['BrokerOverview']['caption'] === "$overview · Autostart on" && $interface->formUpdates['BrokerOverview']['caption'] === "$overview · Autostart on", 'Applying the autostart setting must update the overview.');
     $interface->MessageSink(time(), 0, IPS_KERNELSTARTED, []);
     check(statusIs($instance, IS_ACTIVE) && $broker->isRunning(), 'The kernel startup message did not autostart the installed broker.');
     $subscriber = mqttConnect($port, 5, 'mqtt-test', $password);
