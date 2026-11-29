@@ -22,6 +22,12 @@ Die Instanz installiert und verwaltet einen lokalen Eclipse-Mosquitto-Broker fü
 - **Stoppen** beendet den Broker geordnet. Ein manueller Stopp gilt bis zum nächsten manuellen Start oder bis zum nächsten Dienststart mit aktiviertem Autostart.
 - **Status aktualisieren** prüft den aktuellen Prozesszustand. Bei einem Bibliotheksupdate über Module Control wird der Broker geordnet gestoppt. Anschließend kann er wieder gestartet werden.
 
+## Wartung
+
+- **Mosquitto reparieren** ersetzt beschädigte oder fehlende Programmdateien einer vorhandenen Installation durch das geprüfte Paket des Moduls.
+- **Mosquitto aktualisieren** ist verfügbar, wenn das Modul eine neuere Broker-Version bereitstellt. Die Aktion installiert und startet die neuere Version.
+- Einstellungen, Zugangsdaten und die gespeicherte MQTT-Datenbank bleiben erhalten. Scheitert der Start des Updates, stellt das Modul den vorherigen Stand wieder her und startet die bisherige Version.
+
 ## Lizenz
 
 Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LICENSE).

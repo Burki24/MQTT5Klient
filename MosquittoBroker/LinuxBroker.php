@@ -198,6 +198,11 @@ final class LinuxBroker extends Broker
         return "persistence_location data/\n" . ($this->runsAsRoot() ? "user nobody\n" : '');
     }
 
+    protected function persistenceFile(): string
+    {
+        return $this->directory . '/data/mosquitto.db';
+    }
+
     protected function protectCredentials(string $path): void
     {
         $root = $this->runsAsRoot();

@@ -119,6 +119,22 @@
             "type": "Button",
             "caption": "Refresh status",
             "onClick": "IPS_RequestAction($id, 'CheckBroker', 0);"
+        },
+        {
+            "type": "Button",
+            "name": "RepairButton",
+            "caption": "Repair Mosquitto",
+            "enabled": false,
+            "confirm": "Replace the broker program files with the version provided by this module? A running broker will restart.",
+            "onClick": "IPS_RequestAction($id, 'Repair', 0);"
+        },
+        {
+            "type": "Button",
+            "name": "UpdateButton",
+            "caption": "Update Mosquitto",
+            "enabled": false,
+            "confirm": "Install the newer version and start the broker?",
+            "onClick": "IPS_RequestAction($id, 'Update', 0);"
         }
     ],
     "status": [
@@ -161,6 +177,16 @@
             "code": 206,
             "icon": "error",
             "caption": "The broker operation failed."
+        },
+        {
+            "code": 207,
+            "icon": "inactive",
+            "caption": "Broker maintenance is in progress."
+        },
+        {
+            "code": 208,
+            "icon": "error",
+            "caption": "The broker installation is incomplete. Use Repair."
         }
     ]
 }

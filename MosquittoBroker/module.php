@@ -18,6 +18,8 @@ class MosquittoBroker extends IPSModuleStrict
     private const INVALID_CONFIGURATION = 204;
     private const CHANGES_PENDING = 205;
     private const OPERATION_FAILED = 206;
+    private const MAINTAINING = 207;
+    private const INCOMPLETE_INSTALLATION = 208;
 
     public function Create(): void
     {
@@ -26,7 +28,9 @@ class MosquittoBroker extends IPSModuleStrict
         $this->RegisterPropertyBoolean('AllowLan', false);
         $this->RegisterPropertyBoolean('AutoStart', false);
         $this->RegisterAttributeBoolean('StartAfterInstall', false);
+        $this->RegisterAttributeString('MaintenanceAction', '');
         $this->RegisterTimer('Install', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'RunInstall\', 0);');
+        $this->RegisterTimer('Maintenance', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'RunMaintenance\', 0);');
         $this->RegisterTimer('CheckBroker', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'CheckBroker\', 0);');
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
         $this->RegisterMessage(0, IPS_KERNELSHUTDOWN);
@@ -54,7 +58,18 @@ class MosquittoBroker extends IPSModuleStrict
                     $field['caption'] = $this->activeConnectionCaption($broker);
                     break;
                 case 'InstallAndStartButton':
-                    $field['visible'] = $broker !== null && $version !== Broker::VERSION;
+                    $field['visible'] = $broker !== null && $version === null && !$broker->hasRuntime();
+                    break;
+            }
+        }
+        unset($field);
+        foreach ($form['actions'] as &$field) {
+            switch ($field['name'] ?? '') {
+                case 'RepairButton':
+                    $field['enabled'] = $broker?->canRepair($version) ?? false;
+                    break;
+                case 'UpdateButton':
+                    $field['enabled'] = $broker?->canUpdate($version) ?? false;
                     break;
             }
         }
@@ -70,8 +85,7 @@ class MosquittoBroker extends IPSModuleStrict
             return;
         }
         if ($Message === IPS_KERNELSTARTED) {
-            $action = $this->ReadPropertyBoolean('AutoStart') && $broker->isInstalled() ? 'Start' : 'CheckBroker';
-            $this->RequestAction($action, 0);
+            $this->RequestAction('StartOnBoot', 0);
         }
         if ($Message === IPS_KERNELSHUTDOWN) {
             $this->stopForShutdown();
@@ -95,14 +109,22 @@ class MosquittoBroker extends IPSModuleStrict
             return;
         }
         $lock = $this->lockName();
-        if (!IPS_SemaphoreEnter($lock, $Ident === 'RunInstall' ? 5000 : 100)) {
-            if (!in_array($Ident, ['RunInstall', 'CheckBroker'], true)) {
+        $background = in_array($Ident, ['RunInstall', 'RunMaintenance', 'StartOnBoot', 'CheckBroker'], true);
+        if (!IPS_SemaphoreEnter($lock, in_array($Ident, ['RunInstall', 'RunMaintenance'], true) ? 5000 : 100)) {
+            if (!$background) {
                 echo $this->Translate('Another broker operation is in progress.');
             }
             return;
         }
 
         try {
+            if ($this->GetTimerInterval('Maintenance') > 0 && $Ident !== 'RunMaintenance') {
+                if (!$background) {
+                    echo $this->Translate('Another broker operation is in progress.');
+                }
+                return;
+            }
+            $broker->recoverMaintenance();
             switch ($Ident) {
                 case 'Install':
                 case 'InstallAndStart':
@@ -146,6 +168,41 @@ class MosquittoBroker extends IPSModuleStrict
                     }
                     break;
 
+                case 'Repair':
+                case 'Update':
+                    if ($this->GetTimerInterval('Install') > 0) {
+                        echo $this->Translate('Another broker operation is in progress.');
+                        return;
+                    }
+                    $version = $broker->installedVersion();
+                    if ($Ident === 'Update' && !$broker->canUpdate($version)) {
+                        throw new RuntimeException('No newer broker version is available in this module.');
+                    }
+                    if (!$broker->hasRuntime()) {
+                        throw new RuntimeException('Install Mosquitto before running maintenance.');
+                    }
+                    if ($Ident === 'Repair' && !$broker->canRepair($version)) {
+                        throw new RuntimeException('Repair is available for the broker version provided by this module.');
+                    }
+                    $this->WriteAttributeString('MaintenanceAction', $Ident);
+                    $this->UpdateFormField('OperationMessage', 'caption', '');
+                    $this->SetStatus(self::MAINTAINING);
+                    $this->SetTimerInterval('Maintenance', 100);
+                    return;
+
+                case 'RunMaintenance':
+                    if ($this->GetTimerInterval('Maintenance') === 0) {
+                        return;
+                    }
+                    $this->SetTimerInterval('Maintenance', 0);
+                    $operation = $this->ReadAttributeString('MaintenanceAction');
+                    $this->WriteAttributeString('MaintenanceAction', '');
+                    if (!in_array($operation, ['Repair', 'Update'], true)) {
+                        break;
+                    }
+                    $broker->maintain($operation === 'Update', $this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
+                    break;
+
                 case 'CheckPort':
                     $port = is_array($Value) ? ($Value['port'] ?? null) : null;
                     $allowLan = is_array($Value) ? ($Value['allowLan'] ?? null) : null;
@@ -183,6 +240,12 @@ class MosquittoBroker extends IPSModuleStrict
                     $broker->start($this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
                     break;
 
+                case 'StartOnBoot':
+                    if ($this->ReadPropertyBoolean('AutoStart') && $broker->isInstalled()) {
+                        $broker->start($this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
+                    }
+                    break;
+
                 case 'Stop':
                     if ($this->GetTimerInterval('Install') > 0) {
                         $this->WriteAttributeBoolean('StartAfterInstall', false);
@@ -212,12 +275,10 @@ class MosquittoBroker extends IPSModuleStrict
                 return;
             }
             $this->SetStatus(self::OPERATION_FAILED);
-            $version = $broker->installedVersion();
-            $this->UpdateFormField('BrokerOverview', 'caption', $this->overviewCaption($version));
+            $this->updateMaintenanceAvailability($broker, $broker->installedVersion());
             $this->UpdateFormField('ActiveConnection', 'caption', $this->activeConnectionCaption($broker));
-            $this->UpdateFormField('InstallAndStartButton', 'visible', $version !== Broker::VERSION);
             $this->UpdateFormField('OperationMessage', 'caption', $message);
-            if (in_array($Ident, ['RunInstall', 'CheckBroker'], true)) {
+            if ($background) {
                 $this->LogMessage($message, KL_ERROR);
             } else {
                 echo $message;
@@ -252,14 +313,12 @@ class MosquittoBroker extends IPSModuleStrict
     {
         $this->UpdateFormField('OperationMessage', 'caption', '');
         $version = $broker->installedVersion();
-        $installed = $version === Broker::VERSION;
         $running = $broker->isRunning();
-        $this->UpdateFormField('BrokerOverview', 'caption', $this->overviewCaption($version));
-        $this->UpdateFormField('InstallAndStartButton', 'visible', !$installed);
+        $this->updateMaintenanceAvailability($broker, $version);
         $this->UpdateFormField('ActiveConnection', 'caption', $this->connectionCaption($running ? $broker->appliedListener() : null));
         $this->SetTimerInterval('CheckBroker', $running ? 30000 : 0);
-        if (!$installed) {
-            $this->SetStatus(self::NOT_INSTALLED);
+        if ($version === null) {
+            $this->SetStatus($broker->hasRuntime() ? self::INCOMPLETE_INSTALLATION : self::NOT_INSTALLED);
             return;
         }
         try {
@@ -274,6 +333,14 @@ class MosquittoBroker extends IPSModuleStrict
             return;
         }
         $this->SetStatus($running ? IS_ACTIVE : IS_INACTIVE);
+    }
+
+    private function updateMaintenanceAvailability(Broker $broker, ?string $version): void
+    {
+        $this->UpdateFormField('BrokerOverview', 'caption', $this->overviewCaption($version));
+        $this->UpdateFormField('InstallAndStartButton', 'visible', $version === null && !$broker->hasRuntime());
+        $this->UpdateFormField('RepairButton', 'enabled', $broker->canRepair($version));
+        $this->UpdateFormField('UpdateButton', 'enabled', $broker->canUpdate($version));
     }
 
     private function activeConnectionCaption(?Broker $broker): string

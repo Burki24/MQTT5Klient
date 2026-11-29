@@ -107,6 +107,93 @@ $library = json_decode(file_get_contents($root . '/library.json'), true, 512, JS
 IPS\Kernel::reset();
 IPS\ModuleLoader::loadSingleModule($modulePath, $library['id']);
 
+class FailingMaintenanceBroker extends Broker
+{
+    private bool $running = true;
+
+    public function isRunning(): bool
+    {
+        return $this->running;
+    }
+
+    public function stop(): void
+    {
+        $this->running = false;
+    }
+
+    protected function runtimeFiles(): array
+    {
+        return ['broker.php'];
+    }
+
+    protected function prepareDirectory(): void
+    {
+    }
+
+    protected function extractRuntime(string $work, string $runtime): void
+    {
+        mkdir($runtime);
+        file_put_contents($runtime . '/broker.php', "<?php echo 'mosquitto version " . self::VERSION . "';");
+    }
+
+    protected function brokerCommand(string $runtime): array
+    {
+        return [PHP_BINARY, $runtime . '/broker.php'];
+    }
+
+    protected function passwordCommand(string $runtime): array
+    {
+        return $this->brokerCommand($runtime);
+    }
+
+    protected function passwordPlugin(): string
+    {
+        return 'unused';
+    }
+
+    protected function launch(int $port): void
+    {
+        if ($this->installedVersion() === self::VERSION) {
+            file_put_contents($this->directory . '/mosquitto.db', 'database written by failed candidate');
+            throw new RuntimeException('Simulated startup failure after writing MQTT data.');
+        }
+        check($port === 1883, 'Rollback must restart the original listener.');
+        check(file_get_contents($this->directory . '/mosquitto.db') === 'previous database', 'Rollback must restore the database before restart.');
+        $this->running = true;
+    }
+}
+
+$fixture = sys_get_temp_dir() . '/mosquitto-rollback-' . bin2hex(random_bytes(8));
+mkdir($fixture . '/runtime', 0700, true);
+try {
+    $previousConfig = "listener 1883 127.0.0.1\n";
+    file_put_contents($fixture . '/runtime/broker.php', '<?php /* Previous runtime fixture. */');
+    file_put_contents($fixture . '/runtime/version', '2.1.3');
+    file_put_contents($fixture . '/mosquitto.conf', $previousConfig);
+    file_put_contents($fixture . '/credentials', 'previous credentials');
+    file_put_contents($fixture . '/mosquitto.db', 'previous database');
+    $failingBroker = new FailingMaintenanceBroker($fixture);
+    $failed = false;
+    try {
+        $failingBroker->maintain(true, 1884, false);
+    } catch (RuntimeException $error) {
+        $failed = $error->getMessage() === 'Broker maintenance failed. The previous broker is running again.';
+    }
+    check($failed && $failingBroker->isRunning() && $failingBroker->installedVersion() === '2.1.3', 'A failed update must restore and restart the previous broker.');
+    check($failingBroker->appliedConfiguration() === $previousConfig && file_get_contents($fixture . '/credentials') === 'previous credentials', 'Rollback must preserve the previous configuration and credentials.');
+    check(!file_exists($fixture . '/runtime-maintenance'), 'The rolled back transaction must be finalized.');
+    $journal = $fixture . '/runtime-maintenance';
+    mkdir($journal);
+    rename($fixture . '/runtime', $journal . '/runtime');
+    file_put_contents($journal . '/database', 'previous database');
+    file_put_contents($journal . '/configuration', $previousConfig);
+    file_put_contents($fixture . '/mosquitto.db', 'uncommitted database');
+    $failingBroker->recoverMaintenance();
+    check($failingBroker->installedVersion() === '2.1.3' && file_get_contents($fixture . '/mosquitto.db') === 'previous database', 'An interrupted runtime swap must recover the saved runtime and MQTT database.');
+} finally {
+    resetTestDirectory($fixture);
+}
+
 class MosquittoBrokerWithTestPlatform extends MosquittoBroker
 {
     public array $formUpdates = [];
@@ -287,6 +374,31 @@ try {
     check(readPacket($subscriber) === [0x30, mqttString($topic) . "\0persisted payload"], 'The authenticated retained publication did not arrive.');
     fclose($publisher);
     fclose($subscriber);
+
+    $runtime = $runtimeDirectory . ($architecture === '' ? '/runtime' : '/runtime-' . $architecture);
+    $license = $runtime . ($architecture === '' ? '/epl-v20' : '/usr/share/licenses/mosquitto/epl-v20');
+    $properties = IPS_GetConfiguration($instance);
+    $credentials = file_get_contents($runtimeDirectory . '/credentials');
+    unlink($license);
+    IPS_RequestAction($instance, 'CheckBroker', 0);
+    check(statusIs($instance, 208) && $interface->formUpdates['RepairButton']['enabled'], 'An incomplete installation must offer repair.');
+    IPS_RequestAction($instance, 'Repair', 0);
+    check(statusIs($instance, 207), 'Repair must run in the background.');
+    IPS_RequestAction($instance, 'RunMaintenance', 0);
+    check(is_file($license) && statusIs($instance, IS_ACTIVE), 'Repair must replace the missing files and restart the running broker.');
+    check(!$interface->formUpdates['UpdateButton']['enabled'], 'The current version must not offer an update.');
+
+    // Exercise the version transition with the pinned package in this repeatable integration test.
+    IPS_RequestAction($instance, 'Stop', 0);
+    check(statusIs($instance, IS_INACTIVE), 'The update test must begin with a stopped broker.');
+    file_put_contents($runtime . '/version', '2.1.3');
+    IPS_RequestAction($instance, 'CheckBroker', 0);
+    check($interface->formUpdates['UpdateButton']['enabled'], 'An older managed version must offer an update.');
+    IPS_RequestAction($instance, 'Update', 0);
+    check(statusIs($instance, 207), 'The update must run in the background.');
+    IPS_RequestAction($instance, 'RunMaintenance', 0);
+    check($broker->installedVersion() === Broker::VERSION && statusIs($instance, IS_ACTIVE), 'The update must replace the old runtime and restart the broker.');
+    check(IPS_GetConfiguration($instance) === $properties && file_get_contents($runtimeDirectory . '/credentials') === $credentials, 'Maintenance must preserve the saved settings and credentials.');
 
     IPS_RequestAction($instance, 'Stop', 0);
     check(statusIs($instance, IS_INACTIVE) && !$broker->isRunning(), 'The Stop action did not shut down the broker.');
