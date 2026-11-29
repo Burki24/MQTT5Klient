@@ -1,0 +1,29 @@
+# Projektkontext
+
+Die Bibliothek stellt eine Instanz bereit, die einen lokalen Eclipse-Mosquitto-Broker über die Symcon-Verwaltungskonsole installiert, konfiguriert und betreibt.
+
+Die Bibliothek unterstützt Symcon ab 9.0 mit PHP 8.5 auf Windows x64 und Raspberry Pi OS mit `arm64` oder `armhf`. SymOS ist eine weitere gewünschte Zielplattform. Die Verwendung des nativen Symcon-MQTT-Clients ist unabhängig von der Bereitstellung des Brokers.
+
+## Architektur
+
+- [Modul](MosquittoBroker/module.php) bindet das Formular an `RequestAction`, serialisiert Aktionen und verwaltet Instanzstatus, Autostart und Timer.
+- [Broker](MosquittoBroker/Broker.php) enthält den gemeinsamen Ablauf für Installation, Konfiguration und Zugangsdaten. Die Laufzeitdateien und Prozesse verwalten [Windows-Broker](MosquittoBroker/WindowsBroker.php) und [Raspberry-Pi-Broker](MosquittoBroker/RaspberryPiBroker.php).
+- `Port`, `AllowLan` und `AutoStart` sind persistente Symcon-Eigenschaften. Die Zugangsdaten werden über eine Formularaktion gesetzt. Der Broker legt nur den Passwort-Hash ab.
+- Die Programmdaten liegen unter `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis. Der Ablagepfad grenzt auch die Prozessverwaltung auf diese Instanz ein.
+- Die Architekturentscheidungen beschreiben die lokale Installation für [Windows](docs/adr/0001-managed-windows-broker.md) und [Raspberry Pi](docs/adr/0002-managed-raspberry-pi-broker.md).
+
+## Entwicklung und Prüfung
+
+Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
+
+### Automatische Versionsmetadaten
+
+`dev` ist der Arbeitsbranch. `main` ist der stabile Branch. Bei einem GitHub-Push auf `dev` prüft der [Versionsworkflow](.github/workflows/update-library-metadata.yml) das Modul und leitet über die zentrale ModuleCI-Action `version`, `build` und `date` in `library.json` aus den Quellcommits ab. Die Versionsänderung landet als eigener Bot-Commit auf `dev`.
+
+Nach der Einrichtung des GitHub-Repositories benötigt der Workflow die Actions-Variable `HELPER_SYNC_APP_CLIENT_ID` und das Actions-Secret `HELPER_SYNC_APP_PRIVATE_KEY`. Die GitHub App muss Zugriff auf dieses Repository und Schreibrechte für Contents haben.
+
+Die offizielle Formular-, Modul- und Locale-Schemavalidierung ist anwendbar. Das öffentlich verfügbare Bibliotheksschema führt Kompatibilitätsversionen bis 6.2. Für die Bibliotheksstruktur mit Symcon 9.0 gilt deshalb zusätzlich der Validator aus SymconStubs.
+
+Der Praxistest in Symcon 9 umfasst das Öffnen der Instanz, den Installations-Timer, Zugangsdaten im Popup, Speichern und Anwenden des Ports, Start und Stopp unter dem Symcon-Dienstkonto sowie Autostart und geordnetes Ende. Für Tests auf einer bestehenden Symcon-Instanz gilt die jeweils erteilte Freigabe.
+
+Fehler beim Entpacken oder beim ersten Programmstart können auch durch fehlende Windows-Laufzeitbibliotheken oder lokale Richtlinien ausgelöst werden. Broker-Hilfsprogramme geben ihre Rohdaten bewusst nicht an das Symcon-Log weiter.

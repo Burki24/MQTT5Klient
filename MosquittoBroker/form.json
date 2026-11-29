@@ -1,0 +1,115 @@
+{
+    "elements": [
+        {
+            "type": "NumberSpinner",
+            "name": "Port",
+            "caption": "MQTT port",
+            "minimum": 1,
+            "maximum": 65535
+        },
+        {
+            "type": "CheckBox",
+            "name": "AllowLan",
+            "caption": "Allow connections from the local network"
+        },
+        {
+            "type": "CheckBox",
+            "name": "AutoStart",
+            "caption": "Start Mosquitto when Symcon starts"
+        }
+    ],
+    "actions": [
+        {
+            "type": "Label",
+            "name": "OperationMessage",
+            "caption": ""
+        },
+        {
+            "type": "Button",
+            "caption": "Install Mosquitto",
+            "onClick": "IPS_RequestAction($id, 'Install', 0);"
+        },
+        {
+            "type": "PopupButton",
+            "caption": "Set MQTT credentials",
+            "popup": {
+                "caption": "MQTT credentials",
+                "items": [
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "Username",
+                        "caption": "Username"
+                    },
+                    {
+                        "type": "PasswordTextBox",
+                        "name": "Password",
+                        "caption": "Password"
+                    }
+                ],
+                "buttons": [
+                    {
+                        "caption": "Save credentials",
+                        "onClick": "IPS_RequestAction($id, 'SaveCredentials', ['username' => $Username, 'password' => $Password]);"
+                    }
+                ]
+            }
+        },
+        {
+            "type": "Button",
+            "caption": "Start / apply configuration",
+            "onClick": "IPS_RequestAction($id, 'Start', 0);"
+        },
+        {
+            "type": "Button",
+            "caption": "Stop",
+            "onClick": "IPS_RequestAction($id, 'Stop', 0);"
+        },
+        {
+            "type": "Button",
+            "caption": "Refresh status",
+            "onClick": "IPS_RequestAction($id, 'CheckBroker', 0);"
+        }
+    ],
+    "status": [
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Mosquitto is running."
+        },
+        {
+            "code": 104,
+            "icon": "inactive",
+            "caption": "Mosquitto is installed and stopped."
+        },
+        {
+            "code": 201,
+            "icon": "error",
+            "caption": "This version supports Windows x64 and Raspberry Pi OS."
+        },
+        {
+            "code": 202,
+            "icon": "inactive",
+            "caption": "Mosquitto is not installed."
+        },
+        {
+            "code": 203,
+            "icon": "inactive",
+            "caption": "Mosquitto is being installed."
+        },
+        {
+            "code": 204,
+            "icon": "error",
+            "caption": "Check the saved broker configuration."
+        },
+        {
+            "code": 205,
+            "icon": "inactive",
+            "caption": "Mosquitto is running. Use Start to apply the saved changes."
+        },
+        {
+            "code": 206,
+            "icon": "error",
+            "caption": "The broker operation failed."
+        }
+    ]
+}

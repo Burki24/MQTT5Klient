@@ -1,0 +1,12 @@
+{
+    "id": "{D8DA7C44-8194-4F67-8678-CF94BBD9C507}",
+    "name": "Mosquitto Broker",
+    "author": "Burkhard Kneiseler",
+    "url": "https://mosquitto.org/",
+    "compatibility": {
+        "version": "9.0"
+    },
+    "version": "0.1",
+    "build": 0,
+    "date": 0
+}

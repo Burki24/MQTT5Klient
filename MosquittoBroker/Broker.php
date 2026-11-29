@@ -1,0 +1,348 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Burki24\MosquittoBroker;
+
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
+
+abstract class Broker
+{
+    public const VERSION = '2.1.4';
+
+    public function __construct(protected readonly string $directory)
+    {
+    }
+
+    abstract public function isRunning(): bool;
+
+    abstract public function stop(): void;
+
+    public function isInstalled(): bool
+    {
+        clearstatcache();
+        $runtime = $this->directory . '/' . $this->runtimeName();
+        if (@file_get_contents($runtime . '/version') !== self::VERSION) {
+            return false;
+        }
+        foreach ($this->runtimeFiles() as $file) {
+            if (!is_file($runtime . '/' . $file)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public function install(): void
+    {
+        if ($this->isInstalled()) {
+            return;
+        }
+        if (!$this->directoryExists($this->directory)) {
+            $this->makeDirectory($this->directory);
+        }
+        $this->prepareDirectory();
+        $destination = $this->directory . '/' . $this->runtimeName();
+        if (file_exists($destination)) {
+            throw new RuntimeException('The existing broker installation is incomplete.');
+        }
+
+        $work = $this->directory . '/install-' . bin2hex(random_bytes(8));
+        $this->makeDirectory($work);
+        try {
+            $runtime = $work . '/runtime';
+            $this->extractRuntime($work, $runtime);
+            foreach ($this->runtimeFiles() as $file) {
+                if (!is_file($runtime . '/' . $file) || filesize($runtime . '/' . $file) === 0) {
+                    throw new RuntimeException('The downloaded broker package is incomplete.');
+                }
+            }
+            $version = $this->run([...$this->brokerCommand($runtime), '-h'], 10, true);
+            if (!str_contains($version, 'mosquitto version ' . self::VERSION)) {
+                throw new RuntimeException('The extracted broker version is unexpected.');
+            }
+            $this->writeFile($runtime . '/version', self::VERSION);
+            if (!@rename($runtime, $destination)) {
+                throw new RuntimeException('The broker files could not be installed.');
+            }
+        } finally {
+            $files = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($work, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::CHILD_FIRST
+            );
+            foreach ($files as $file) {
+                if ($file->isDir() && !$file->isLink()) {
+                    @rmdir($file->getPathname());
+                } else {
+                    @unlink($file->getPathname());
+                }
+            }
+            @rmdir($work);
+        }
+    }
+
+    public function hasCredentials(): bool
+    {
+        return is_file($this->directory . '/credentials');
+    }
+
+    public function saveCredentials(string $username, #[\SensitiveParameter] string $password): void
+    {
+        if (!$this->isInstalled()) {
+            throw new RuntimeException('Install Mosquitto before setting credentials.');
+        }
+        // Restrict the input to bytes that mosquitto_passwd reads consistently on Windows.
+        if (preg_match('/\A[A-Za-z0-9_.@-]{1,64}\z/D', $username) !== 1 || str_starts_with($username, '-')
+            || preg_match('/\A[!-~][ -~]{10,126}[!-~]\z/D', $password) !== 1) {
+            throw new RuntimeException('Enter a valid account name and 12 to 128 printable ASCII password characters without leading or trailing spaces.');
+        }
+
+        $temporary = $this->directory . '/credentials-' . bin2hex(random_bytes(8));
+        try {
+            $this->run([
+                ...$this->passwordCommand($this->directory . '/' . $this->runtimeName()), '-c', $temporary, $username
+            ], 10, false, $password . "\n" . $password . "\n");
+            $contents = @file_get_contents($temporary);
+            if (!is_string($contents) || !str_starts_with($contents, $username . ':$')) {
+                throw new RuntimeException('The MQTT credentials could not be saved.');
+            }
+            $this->protectCredentials($temporary);
+            if (!@rename($temporary, $this->directory . '/credentials')) {
+                throw new RuntimeException('The MQTT credentials could not be saved.');
+            }
+        } finally {
+            if (is_file($temporary)) {
+                @unlink($temporary);
+            }
+        }
+    }
+
+    public function configuration(int $port, bool $allowLan): string
+    {
+        $this->validatePort($port);
+
+        $credentials = $this->hasCredentials() ? @hash_file('sha256', $this->directory . '/credentials') : null;
+        if ($credentials === false) {
+            throw new RuntimeException('The MQTT credentials could not be read.');
+        }
+        if ($allowLan && $credentials === null) {
+            throw new RuntimeException('Save MQTT credentials before enabling access from the local network.');
+        }
+
+        $address = $allowLan ? '0.0.0.0' : '127.0.0.1';
+        $config = "listener $port $address\nprotocol mqtt\npersistence true\nlog_dest none\n" . $this->platformConfiguration();
+        if ($credentials === null) {
+            return $config . "allow_anonymous true\n";
+        }
+        return $config . "allow_anonymous false\n"
+            . 'plugin ' . $this->passwordPlugin() . "\nplugin_opt_password_file credentials\n"
+            . "# Credentials SHA-256: $credentials\n";
+    }
+
+    public function appliedConfiguration(): ?string
+    {
+        $config = @file_get_contents($this->directory . '/mosquitto.conf');
+        return $config === false ? null : $config;
+    }
+
+    public function start(int $port, bool $allowLan): void
+    {
+        if (!$this->isInstalled()) {
+            throw new RuntimeException('Install Mosquitto before starting the broker.');
+        }
+        $config = $this->configuration($port, $allowLan);
+        $previous = $this->appliedConfiguration();
+        $running = $this->isRunning();
+        if ($running && $config === $previous) {
+            return;
+        }
+        $previousPort = $this->configurationPort($previous);
+        if (!$running || $port !== $previousPort) {
+            $address = $allowLan ? '0.0.0.0' : '127.0.0.1';
+            $probe = @stream_socket_server("tcp://$address:$port");
+            if ($probe === false) {
+                throw new RuntimeException('The configured MQTT port could not be opened. Check whether it is already in use.');
+            }
+            fclose($probe);
+        }
+
+        if ($running) {
+            $this->stop();
+        }
+        try {
+            $this->writeFile($this->directory . '/mosquitto.conf', $config);
+            $this->launch($port);
+        } catch (RuntimeException $error) {
+            $this->stop();
+            if ($running && $previous !== null && $previousPort !== null) {
+                try {
+                    $this->writeFile($this->directory . '/mosquitto.conf', $previous);
+                    $this->launch($previousPort);
+                } catch (RuntimeException) {
+                    throw new RuntimeException('The new configuration failed and the previous broker could not be restarted.');
+                }
+            }
+            throw $error;
+        }
+    }
+
+    abstract protected function runtimeFiles(): array;
+
+    abstract protected function prepareDirectory(): void;
+
+    abstract protected function extractRuntime(string $work, string $runtime): void;
+
+    abstract protected function brokerCommand(string $runtime): array;
+
+    abstract protected function passwordCommand(string $runtime): array;
+
+    abstract protected function passwordPlugin(): string;
+
+    abstract protected function launch(int $port): void;
+
+    protected function runtimeName(): string
+    {
+        return 'runtime';
+    }
+
+    protected function validatePort(int $port): void
+    {
+        if ($port < 1 || $port > 65535) {
+            throw new RuntimeException('Enter an MQTT port between 1 and 65535.');
+        }
+    }
+
+    protected function platformConfiguration(): string
+    {
+        return '';
+    }
+
+    protected function protectCredentials(string $path): void
+    {
+    }
+
+    protected function run(
+        array $command,
+        int $timeout,
+        bool $capture = false,
+        #[\SensitiveParameter]
+        string $input = '',
+        string $error = 'A broker tool could not be executed.'
+    ): string {
+        $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+        $process = @proc_open($command, [
+            0 => $input === '' ? ['file', $null, 'r'] : ['pipe', 'r'],
+            1 => $capture ? ['pipe', 'w'] : ['file', $null, 'w'],
+            2 => ['file', $null, 'w']
+        ], $pipes, $this->directory, null, ['bypass_shell' => true, 'create_no_window' => true]);
+        if (!is_resource($process)) {
+            throw new RuntimeException($error);
+        }
+
+        $deadline = hrtime(true) + ($timeout * 1_000_000_000);
+        try {
+            if (isset($pipes[0])) {
+                $written = @fwrite($pipes[0], $input);
+                fclose($pipes[0]);
+                unset($pipes[0]);
+                if ($written !== strlen($input)) {
+                    throw new RuntimeException($error);
+                }
+            }
+            do {
+                $status = proc_get_status($process);
+                if (!$status['running']) {
+                    if ($status['exitcode'] !== 0) {
+                        throw new RuntimeException($error);
+                    }
+                    return $capture ? trim((string) stream_get_contents($pipes[1])) : '';
+                }
+                usleep(25000);
+            } while (hrtime(true) < $deadline);
+            throw new RuntimeException($error);
+        } finally {
+            if (proc_get_status($process)['running']) {
+                proc_terminate($process);
+            }
+            foreach ($pipes as $pipe) {
+                fclose($pipe);
+            }
+            proc_close($process);
+        }
+    }
+
+    protected function download(string $url, string $expectedHash, string $path, array $headers = []): void
+    {
+        $file = @fopen($path, 'xb');
+        if ($file === false) {
+            throw new RuntimeException('The download directory is not writable.');
+        }
+        $curl = $this->httpsRequest($url, $headers);
+        try {
+            curl_setopt($curl, CURLOPT_FILE, $file);
+            $downloaded = curl_exec($curl) === true && curl_getinfo($curl, CURLINFO_RESPONSE_CODE) === 200;
+        } finally {
+            fclose($file);
+        }
+        if (!$downloaded || @hash_file('sha256', $path) !== $expectedHash) {
+            throw new RuntimeException('A download failed or did not match its expected SHA-256 checksum.');
+        }
+    }
+
+    protected function httpsRequest(string $url, array $headers = []): \CurlHandle
+    {
+        $curl = curl_init($url);
+        if (PHP_OS_FAMILY === 'Windows' && defined('CURLSSLOPT_NATIVE_CA')) {
+            curl_setopt($curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
+        }
+        curl_setopt_array($curl, [
+            CURLOPT_FOLLOWLOCATION      => true,
+            CURLOPT_MAXREDIRS           => 4,
+            CURLOPT_PROTOCOLS_STR       => 'HTTPS',
+            CURLOPT_REDIR_PROTOCOLS_STR => 'HTTPS',
+            CURLOPT_CONNECTTIMEOUT      => 10,
+            CURLOPT_TIMEOUT             => 75,
+            CURLOPT_MAXFILESIZE         => 32_000_000,
+            CURLOPT_USERAGENT           => 'MosquittoBroker-Symcon',
+            CURLOPT_FAILONERROR         => true,
+            CURLOPT_HTTPHEADER          => $headers
+        ]);
+        return $curl;
+    }
+
+    protected function makeDirectory(string $path): void
+    {
+        if (!@mkdir($path, 0700, true)) {
+            throw new RuntimeException('The broker data directory could not be created.');
+        }
+    }
+
+    private function writeFile(string $path, string $contents): void
+    {
+        $temporary = $path . '.' . bin2hex(random_bytes(8));
+        try {
+            if (@file_put_contents($temporary, $contents) !== strlen($contents) || !@rename($temporary, $path)) {
+                throw new RuntimeException('A broker configuration file could not be saved.');
+            }
+        } finally {
+            if (is_file($temporary)) {
+                @unlink($temporary);
+            }
+        }
+    }
+
+    private function configurationPort(?string $configuration): ?int
+    {
+        return $configuration !== null && preg_match('/^listener (\d+) /m', $configuration, $match) === 1
+            ? (int) $match[1]
+            : null;
+    }
+
+    private function directoryExists(string $path): bool
+    {
+        return is_dir($path) && !is_link($path);
+    }
+}
