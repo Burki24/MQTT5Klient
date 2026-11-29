@@ -17,9 +17,15 @@ Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspbe
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
 
-`php tests/run.php --symbox` prüft auf ARM64-Linux dieselben Abläufe über die Plattformkennung `SymBox`. Der Praxistest unter SymOS 9 auf einer physischen SymBox steht aus.
+`php tests/run.php --symbox` prüft auf ARM64-Linux dieselben Abläufe über die Plattformkennung `SymBox`.
 
-Das Vollbackup wurde in isolierten VMs mit Symcon 9.0-830 für Raspberry Pi `arm64` und Symcon 9.0.0.969 für Windows x64 geprüft. `settings.json`, die Zugangsdaten und die MQTT-Datenbank waren beim Entpacken bytegleich. Der wiederhergestellte Broker startete automatisch, akzeptierte die vorhandenen Zugangsdaten und lieferte eine Retain-Nachricht sowie eine während einer getrennten persistenten MQTT-3.1.1-Sitzung gespeicherte QoS-1-Nachricht. Unter Windows erstellte ein erhöhtes Administratorkonto das ZIP nach dem Beenden des Symcon-Dienstes. Ein Standardkonto konnte nach dem Wiederanlauf die Hashdatei und Datenbank nicht öffnen. Der Schutz der Hashdatei wurde auch nach einem Restore mit ausgeschaltetem Broker-Autostart geprüft. Der Restore über die Backup-Oberfläche einer physischen SymBox steht aus.
+### Vollbackup und Wiederherstellung für Modulversion 0.11
+
+In beiden Test-VMs wurde ein vollständiges ZIP in einen leeren Symcon-Datenordner entpackt. `settings.json`, die Passwort-Hashdatei `credentials` und die MQTT-Datenbank `mosquitto.db` waren danach bytegleich. Instanzeinstellungen und Fehlerhistorie blieben erhalten. Beim Neustart des Symcon-Dienstes startete Mosquitto mit aktiviertem Autostart am gespeicherten Port und akzeptierte die bisherigen Zugangsdaten. Der Broker lieferte eine Retain-Nachricht und eine QoS-1-Nachricht aus, die während der Verbindungsunterbrechung in einer persistenten MQTT-3.1.1-Sitzung zwischengespeichert worden war.
+
+- **Raspberry Pi ARM64.** Der erneute Test lief mit Modulversion 0.11 (`a1a5eca`) und Symcon 9.0-830 in einer isolierten ARM64-VM. Der wiederhergestellte Broker wies anonyme Anmeldungen und Anmeldungen mit falschem Passwort ab.
+- **Windows x64.** Der Test lief auf Windows Server 2025 Core mit Symcon 9.0.0.969 und dem Quellstand `ba2071f`. Der anschließende Commit `a1a5eca` hob nur die Versionsmetadaten auf 0.11 an. Ein erhöhtes Administratorkonto konnte das vollständige ZIP nach dem Beenden des Symcon-Dienstes erstellen. Nach dem Restore und Symcon-Neustart konnte ein Standardkonto die Hashdatei und die MQTT-Datenbank nicht öffnen. Der Schutz der Hashdatei wurde auch mit ausgeschaltetem Broker-Autostart bestätigt.
+- **Physische SymBox mit SymOS 9.** Der Praxistest steht aus. Dazu gehört auch der Backup- und Restore-Test über die Weboberfläche.
 
 ### Automatische Versionsmetadaten
 
