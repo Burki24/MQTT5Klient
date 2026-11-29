@@ -1,23 +1,31 @@
 # Projektkontext
 
-Die Bibliothek stellt eine Instanz bereit, die einen lokalen Eclipse-Mosquitto-Broker über die Symcon-Verwaltungskonsole installiert, konfiguriert und betreibt.
+Die Bibliothek installiert und verwaltet lokale Eclipse-Mosquitto-Broker über die Symcon-Verwaltungskonsole. Native Mosquitto-Bridges verbinden die Broker per MQTT 5. Ein separates Instanzmodul verbindet Symcon als MQTT‑5-Klient mit einem Broker.
 
-Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspberry Pi OS mit `arm64` oder `armhf` sowie SymOS auf der SymBox mit `arm64`. Die Verwendung des nativen Symcon-MQTT-Clients ist unabhängig von der Bereitstellung des Brokers.
+Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspberry Pi OS mit `arm64` oder `armhf` sowie SymOS auf der SymBox mit `arm64`.
 
 ## Architektur
 
 - [Modul](MosquittoBroker/module.php) bindet das Formular an `RequestAction`, serialisiert Aktionen und verwaltet Instanzstatus, Autostart und Timer.
 - [Broker](MosquittoBroker/Broker.php) enthält den gemeinsamen Ablauf für Installation, Konfiguration und Zugangsdaten. Die Laufzeitdateien und Prozesse verwalten [Windows-Broker](MosquittoBroker/WindowsBroker.php) und [Linux-Broker](MosquittoBroker/LinuxBroker.php).
-- `Port`, `AllowLan` und `AutoStart` sind persistente Symcon-Eigenschaften. Die Zugangsdaten werden über eine Formularaktion gesetzt. Der Broker legt nur den Passwort-Hash ab.
+- `Port`, `AllowLan`, `AutoStart` und `Bridges` sind persistente Symcon-Eigenschaften. Für das Konto des lokalen Brokers speichert die Instanz einen Passwort-Hash. Bei Bridge-Zielkonten benötigt Mosquitto das Passwort im Original.
+- [BridgeConfiguration](MosquittoBroker/BridgeConfiguration.php) prüft die Regeln und gruppiert sie je Zielverbindung. Mosquitto übernimmt die Weiterleitung und den Wiedereinwahlversuch nativ.
+- [MQTT 5 Client](Mqtt5Client/module.php) verwendet den Client Socket aus Symcon 9.0. [Packet](Mqtt5Client/Packet.php) liest und schreibt die binären MQTT‑5-Pakete. [Session](Mqtt5Client/Session.php) verarbeitet Bestätigungen, eingehende Nachrichten und die MQTT‑5-Sitzung.
 - Das Symcon-Attribut `ErrorHistory` verwaltet bis zu zehn Betriebsfehler je Instanz. Ein Vollbackup erfasst dieses Attribut und die Eigenschaften in `settings.json` sowie `credentials` und die Mosquitto-Datenbank im Instanzordner. Beim Linux-Start bereitet das Modul die Broker-Dateirechte auch nach einem ZIP-Restore erneut vor. Unter Windows setzt das Modul beim Symcon-Start und nach dem Broker-Stopp die Rechte für das Dienstkonto, `SYSTEM` und die lokale Administratorgruppe. Die beim Speichern erzeugte Passwort-Hashdatei erhält diese Rechte vor der Übernahme.
 - Die Programmdaten liegen unter `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis. Der Ablagepfad grenzt auch die Prozessverwaltung auf diese Instanz ein.
-- Die Architekturentscheidungen beschreiben die lokale Installation für [Windows](docs/adr/0001-managed-windows-broker.md), [Raspberry Pi](docs/adr/0002-managed-raspberry-pi-broker.md) und [SymOS](docs/adr/0003-managed-symos-broker.md) sowie die [Wartung der Broker-Laufzeit](docs/adr/0004-managed-broker-maintenance.md).
+- Die Architekturentscheidungen beschreiben die lokale Installation für [Windows](docs/adr/0001-managed-windows-broker.md), [Raspberry Pi](docs/adr/0002-managed-raspberry-pi-broker.md) und [SymOS](docs/adr/0003-managed-symos-broker.md), die [Wartung der Broker-Laufzeit](docs/adr/0004-managed-broker-maintenance.md) sowie [MQTT‑5-Klient und Broker-Bridges](docs/adr/0005-mqtt5-client-and-broker-bridges.md).
 
 ## Entwicklung und Prüfung
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
 
 `php tests/run.php --symbox` prüft auf ARM64-Linux dieselben Abläufe über die Plattformkennung `SymBox`.
+
+### MQTT‑5-Klient und Broker-Bridges
+
+Der Test unter Windows mit Symcon 9.0 und Mosquitto 2.1.4 verwendete zwei Broker-Instanzen auf getrennten Loopback-Ports. Broker A leitete über eine MQTT‑5-Bridge mit Anmeldung an Broker B weiter. Nachrichten kamen in beiden Richtungen unter den konfigurierten Topic-Präfixen an. Der Symcon-Klient veröffentlichte mit QoS 2, erhielt seine Nachricht mit mehrfach vorkommenden User Properties und binären Correlation Data zurück und stellte nach einem Broker-Neustart Verbindung und Abonnement wieder her. Eine Anmeldung mit falschem Passwort wurde als Ablehnung gemeldet. Mit dem korrekten Passwort kam die Verbindung zustande.
+
+Die automatisierten Tests prüfen die Bridge mit zwei echten Broker-Prozessen auf der jeweiligen unterstützten Plattform. Protokolltests prüfen fragmentierte MQTT‑5-Pakete, binäre Nutzdaten, User Properties und die QoS‑2-Bestätigung. Praxistests für die neuen Funktionen auf Raspberry Pi und physischer SymBox stehen aus.
 
 ### Vollbackup und Wiederherstellung für Modulversion 0.11
 

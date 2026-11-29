@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Burki24\MosquittoBroker\BridgeConfiguration;
 use Burki24\MosquittoBroker\Broker;
 use Burki24\MosquittoBroker\LinuxBroker;
 use Burki24\MosquittoBroker\PortUnavailableException;
@@ -28,6 +29,8 @@ class MosquittoBroker extends IPSModuleStrict
         $this->RegisterPropertyInteger('Port', 1883);
         $this->RegisterPropertyBoolean('AllowLan', false);
         $this->RegisterPropertyBoolean('AutoStart', false);
+        $this->RegisterPropertyString('Bridges', '[]');
+        $this->RegisterAttributeString('BridgeCredentials', '{}');
         $this->RegisterAttributeBoolean('StartAfterInstall', false);
         $this->RegisterAttributeString('MaintenanceAction', '');
         $this->RegisterAttributeString('ErrorHistory', '[]');
@@ -105,12 +108,15 @@ class MosquittoBroker extends IPSModuleStrict
 
     public function RequestAction(string $Ident, #[SensitiveParameter] mixed $Value): void
     {
-        if (is_string($Value) && in_array($Ident, ['CheckPort', 'InstallAndStart', 'TestConnection', 'SaveCredentials'], true)) {
+        if (is_string($Value) && in_array($Ident, ['CheckPort', 'InstallAndStart', 'TestConnection', 'SaveCredentials', 'SaveBridgeCredentials'], true)) {
             $parameters = json_decode($Value, true);
             $Value = is_array($parameters) ? $parameters : null;
         }
         if ($Ident === 'TestConnection') {
             $this->UpdateFormField('TestPassword', 'value', '');
+        }
+        if ($Ident === 'SaveBridgeCredentials') {
+            $this->UpdateFormField('BridgePassword', 'value', '');
         }
         $broker = $this->broker();
         if ($broker === null) {
@@ -250,6 +256,11 @@ class MosquittoBroker extends IPSModuleStrict
                     $broker->start($this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
                     break;
 
+                case 'SaveBridgeCredentials':
+                    $this->saveBridgeCredentials($Value);
+                    $broker = $this->broker();
+                    break;
+
                 case 'StartOnBoot':
                     if ($broker instanceof WindowsBroker) {
                         $broker->restoreDataPermissions();
@@ -305,13 +316,15 @@ class MosquittoBroker extends IPSModuleStrict
     protected function broker(): ?Broker
     {
         $directory = rtrim(IPS_GetKernelDir(), '/\\') . '/MosquittoBroker/' . $this->InstanceID;
+        $bridges = $this->ReadPropertyString('Bridges');
+        $credentials = $this->ReadAttributeString('BridgeCredentials');
         if (WindowsBroker::isSupported()) {
-            return new WindowsBroker($directory);
+            return new WindowsBroker($directory, $bridges, $credentials);
         }
         if (PHP_OS_FAMILY === 'Linux') {
             [$platform, $architecture] = $this->linuxTarget();
             if (LinuxBroker::isSupported($platform, $architecture)) {
-                return new LinuxBroker($directory, $architecture);
+                return new LinuxBroker($directory, $architecture, $bridges, $credentials);
             }
         }
         return null;
@@ -321,6 +334,30 @@ class MosquittoBroker extends IPSModuleStrict
     {
         // A 64-bit kernel can host a 32-bit Symcon installation.
         return [IPS_GetKernelPlatform(), IPS_GetKernelArchitecture()];
+    }
+
+    private function saveBridgeCredentials(#[SensitiveParameter] mixed $value): void
+    {
+        if (!is_array($value)) {
+            throw new RuntimeException('Check the MQTT bridge configuration.');
+        }
+        $name = BridgeConfiguration::name($value['name'] ?? null);
+        $credentials = json_decode($this->ReadAttributeString('BridgeCredentials'), true, 512, JSON_THROW_ON_ERROR);
+        if (($value['username'] ?? null) === '' && ($value['password'] ?? null) === '') {
+            unset($credentials[$name]);
+        } else {
+            $routes = json_decode($this->ReadPropertyString('Bridges'), true, 512, JSON_THROW_ON_ERROR);
+            $route = array_search($name, array_column($routes, 'Name'), true);
+            if ($route === false) {
+                throw new RuntimeException('Save a rule with this bridge name before setting its credentials.');
+            }
+            // Validate all stored routes before binding a login to its destination.
+            BridgeConfiguration::render($this->ReadPropertyString('Bridges'), '{}', $this->ReadPropertyInteger('Port'), (string) $this->InstanceID);
+            $credentials[$name] = BridgeConfiguration::login($value) + [
+                'target' => BridgeConfiguration::target($routes[$route]['Host'], $routes[$route]['Port'])
+            ];
+        }
+        $this->WriteAttributeString('BridgeCredentials', json_encode((object) $credentials, JSON_THROW_ON_ERROR));
     }
 
     private function updateStatus(Broker $broker, bool $monitor): void

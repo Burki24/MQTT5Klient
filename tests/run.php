@@ -7,6 +7,7 @@ use Burki24\MosquittoBroker\LinuxBroker;
 use Burki24\MosquittoBroker\WindowsBroker;
 
 require_once __DIR__ . '/stubs/autoload.php';
+require_once __DIR__ . '/mqtt5.php';
 
 function check(bool $result, string $description): void
 {
@@ -103,6 +104,9 @@ function resetTestDirectory(string $directory): void
 $root = dirname(__DIR__);
 $modulePath = $root . '/MosquittoBroker';
 $module = json_decode(file_get_contents($modulePath . '/module.json'), true, 512, JSON_THROW_ON_ERROR);
+require_once $modulePath . '/BridgeConfiguration.php';
+checkMqtt5Protocol();
+checkBridgeConfiguration();
 $library = json_decode(file_get_contents($root . '/library.json'), true, 512, JSON_THROW_ON_ERROR);
 IPS\Kernel::reset();
 IPS\ModuleLoader::loadSingleModule($modulePath, $library['id']);
@@ -444,6 +448,7 @@ try {
     check(readPacket($subscriber)[0] === 0x90, 'The MQTT 5 client could not subscribe after the restart.');
     check(readPacket($subscriber) === [0x31, mqttString($topic) . "\0persisted payload"], 'The retained message did not survive the restart.');
     fclose($subscriber);
+    checkBrokerBridge($definition, $instance, $port, $password);
     $interface->MessageSink(time(), 0, IPS_KERNELSHUTDOWN, []);
     check(!$broker->isRunning(), 'The kernel shutdown message did not stop the broker.');
     $target = $architecture === '' ? 'Windows x64' : "$platform ($architecture)";

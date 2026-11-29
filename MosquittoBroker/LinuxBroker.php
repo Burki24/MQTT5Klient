@@ -43,9 +43,14 @@ final class LinuxBroker extends Broker
         'libzstd.so.1'         => 'libzstd.so.1.5.7'
     ];
 
-    public function __construct(string $directory, private readonly string $architecture)
-    {
-        parent::__construct($directory);
+    public function __construct(
+        string $directory,
+        private readonly string $architecture,
+        string $bridges = '[]',
+        #[\SensitiveParameter]
+        string $bridgeCredentials = '{}'
+    ) {
+        parent::__construct($directory, $bridges, $bridgeCredentials);
     }
 
     public static function isSupported(string $platform, string $architecture): bool
@@ -129,6 +134,9 @@ final class LinuxBroker extends Broker
         }
         if ($this->hasCredentials()) {
             $this->protectCredentials($this->directory . '/credentials');
+        }
+        if (file_exists($this->directory . '/mosquitto.conf')) {
+            $this->protectConfiguration($this->directory . '/mosquitto.conf');
         }
     }
 

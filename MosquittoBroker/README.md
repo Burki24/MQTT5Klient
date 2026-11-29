@@ -29,13 +29,24 @@ Die Instanz installiert und verwaltet einen lokalen Eclipse-Mosquitto-Broker fü
 - **Mosquitto aktualisieren** ist verfügbar, wenn das Modul eine neuere Broker-Version bereitstellt. Die Aktion installiert und startet die neuere Version.
 - Einstellungen, Zugangsdaten und die gespeicherte MQTT-Datenbank bleiben erhalten. Scheitert der Start des Updates, stellt das Modul den vorherigen Stand wieder her und startet die bisherige Version.
 
+## Zwei Broker per MQTT 5 verbinden
+
+1. Lege zwei Instanzen **Mosquitto Broker** an und starte sie auf unterschiedlichen Ports, zum Beispiel 1883 und 1884. Für zwei Broker auf demselben Symcon-System genügt der lokale Zugriff.
+2. Öffne auf Broker A **MQTT‑5-Bridges**. Füge eine Regel hinzu, zum Beispiel mit dem Namen `BrokerB`, Zielhost `127.0.0.1`, Zielport `1884`, Topic-Filter `z2ma/mesh/#`, Richtung **Beide Richtungen** und QoS 1. Übernimm die Instanzeinstellungen.
+3. Erfordert Broker B eine Anmeldung, hinterlege dessen Benutzernamen und Passwort auf Broker A über **Bridge-Zugangsdaten setzen** für `BrokerB`. Beide Felder leer lassen, um gespeicherte Zugangsdaten zu entfernen. Hinterlege sie bei einem Wechsel des Zielhosts oder Zielports erneut.
+4. Klicke auf Broker A auf **Starten / Konfiguration anwenden**. Mosquitto verbindet sich automatisch mit Broker B und stellt nach einem Ausfall die Verbindung wieder her.
+
+Für einen bidirektionalen Streckensatz genügt die Konfiguration auf Broker A. Weitere Filter für dasselbe Ziel erhalten denselben Bridge-Namen. Für zusätzliche Ziele verwende eigene Namen. Die Richtungen beziehen sich auf den Broker, auf dem du die Regel speicherst. Optionale lokale und entfernte Präfixe übersetzen die Topic-Pfade. Bei `sensor/#`, lokalem Präfix `a/` und entferntem Präfix `b/` wird beispielsweise `a/sensor/temperatur` zu `b/sensor/temperatur`. Die Bridge verwendet MQTT 5 über TCP. Bei zwei Instanzen auf demselben System bleibt der Verkehr mit `127.0.0.1` auf diesem System. [Mosquitto-Bridge-Konfiguration](https://mosquitto.org/man/mosquitto-conf-5.html)
+
 ## Datensicherung
 
 Verwende ein vollständiges Symcon-Backup für die Wiederherstellung auf derselben Plattform. Die tägliche Sicherung von `settings.json` enthält die Instanzeinstellungen und die Fehlerhistorie. Das MQTT-Konto mit Passwort-Hash und die persistente MQTT-Datenbank liegen im Ordner `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis und werden vom Vollbackup erfasst. Die Datenbank enthält unter anderem Retain-Nachrichten und persistente Sitzungen samt gespeicherten Nachrichten. [Symcon-Dokumentation zur Datensicherung](https://www.symcon.de/de/service/dokumentation/datensicherung/)
 
 Stoppe Mosquitto vor dem Backup über **Stoppen**, damit der Broker seine Datenbank auf den aktuellen Stand schreibt. Erstelle und spiele das Vollbackup nach der Anleitung für dein System ein. Bei aktiviertem Autostart startet der wiederhergestellte Broker mit Symcon. [Backup erstellen](https://www.symcon.de/de/service/dokumentation/datensicherung/backup-erstellen/) · [Backup einspielen](https://www.symcon.de/de/service/dokumentation/datensicherung/backup-einspielen/)
 
-Erstelle das ZIP unter Windows mit erhöhten Administratorrechten. Beim Symcon-Start setzt das Modul den NTFS-Schutz des Broker-Ordners, der Passwort-Hashdatei und der MQTT-Datenbank wieder. Das gilt auch bei ausgeschaltetem Broker-Autostart.
+Erstelle das ZIP unter Windows mit erhöhten Administratorrechten. Beim Symcon-Start setzt das Modul den NTFS-Schutz des Broker-Ordners, der Passwort-Hashdatei, der Konfigurationsdatei und der MQTT-Datenbank wieder. Das gilt auch bei ausgeschaltetem Broker-Autostart.
+
+Mosquitto benötigt das Passwort eines Bridge-Ziels für die Anmeldung im Original. Die Symcon-Einstellungen und die geschützte Broker-Konfigurationsdatei enthalten es daher im Klartext. Beide gehören zum Vollbackup. Behandle das Backup entsprechend vertraulich.
 
 ## Lizenz
 

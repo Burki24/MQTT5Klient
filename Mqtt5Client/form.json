@@ -1,0 +1,125 @@
+{
+    "elements": [
+        {
+            "type": "CheckBox",
+            "name": "Enabled",
+            "caption": "Enable MQTT 5 client"
+        },
+        {
+            "type": "Label",
+            "caption": "Set the broker host, port and TLS options in the associated Client Socket."
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "ClientID",
+            "caption": "Client ID (empty for automatic)"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "Username",
+            "caption": "Username"
+        },
+        {
+            "type": "PasswordTextBox",
+            "name": "Password",
+            "caption": "Password"
+        },
+        {
+            "type": "List",
+            "name": "Subscriptions",
+            "caption": "Subscriptions",
+            "rowCount": 5,
+            "add": true,
+            "delete": true,
+            "columns": [
+                {
+                    "caption": "Topic filter",
+                    "name": "Topic",
+                    "width": "auto",
+                    "add": "",
+                    "edit": {
+                        "type": "ValidationTextBox"
+                    }
+                },
+                {
+                    "caption": "QoS",
+                    "name": "QoS",
+                    "width": "65px",
+                    "add": 0,
+                    "edit": {
+                        "type": "NumberSpinner",
+                        "minimum": 0,
+                        "maximum": 2
+                    }
+                },
+                {
+                    "caption": "No local messages",
+                    "name": "NoLocal",
+                    "width": "160px",
+                    "add": false,
+                    "edit": {
+                        "type": "CheckBox"
+                    }
+                }
+            ]
+        }
+    ],
+    "actions": [
+        {
+            "type": "PopupButton",
+            "caption": "Publish MQTT message",
+            "popup": {
+                "caption": "Publish MQTT message",
+                "items": [
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "PublishTopic",
+                        "caption": "Topic"
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "PublishPayload",
+                        "caption": "Message"
+                    },
+                    {
+                        "type": "NumberSpinner",
+                        "name": "PublishQoS",
+                        "caption": "QoS",
+                        "minimum": 0,
+                        "maximum": 2,
+                        "value": 0
+                    },
+                    {
+                        "type": "CheckBox",
+                        "name": "PublishRetain",
+                        "caption": "Retain on the broker",
+                        "value": false
+                    }
+                ],
+                "buttons": [
+                    {
+                        "caption": "Publish",
+                        "onClick": "IPS_RequestAction($id, 'Publish', json_encode(['topic' => $PublishTopic, 'payload' => $PublishPayload, 'qos' => $PublishQoS, 'retain' => $PublishRetain]));"
+                    }
+                ]
+            }
+        }
+    ],
+    "status": [
+        {
+            "code": 201,
+            "icon": "inactive",
+            "caption": "Waiting for the MQTT 5 connection."
+        },
+        {
+            "code": 202,
+            "icon": "error",
+            "caption": "MQTT 5 connection failed. See the Connection variable."
+        },
+        {
+            "code": 203,
+            "icon": "error",
+            "caption": "Check the MQTT 5 client settings."
+        }
+    ]
+}

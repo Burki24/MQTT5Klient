@@ -1,0 +1,279 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Burki24\MosquittoBroker\Mqtt5;
+
+use RuntimeException;
+
+final class Packet
+{
+    public const LIMIT = 1048576;
+    public const PUBLISH_PROPERTIES = [
+        'PayloadFormatIndicator', 'MessageExpiryInterval', 'ContentType', 'ResponseTopic', 'CorrelationData', 'UserProperties'
+    ];
+    public const CONNACK_PROPERTIES = [
+        'SessionExpiryInterval', 'AssignedClientIdentifier', 'ServerKeepAlive', 'AuthenticationMethod', 'AuthenticationData',
+        'ResponseInformation', 'ServerReference', 'ReasonString', 'ReceiveMaximum', 'TopicAliasMaximum', 'MaximumQoS',
+        'RetainAvailable', 'UserProperties', 'MaximumPacketSize', 'WildcardSubscriptionAvailable',
+        'SubscriptionIdentifierAvailable', 'SharedSubscriptionAvailable'
+    ];
+    private const PROPERTIES = [
+        0x01 => ['PayloadFormatIndicator', 'byte'],
+        0x02 => ['MessageExpiryInterval', 'long'],
+        0x03 => ['ContentType', 'utf8'],
+        0x08 => ['ResponseTopic', 'utf8'],
+        0x09 => ['CorrelationData', 'binary'],
+        0x0b => ['SubscriptionIdentifiers', 'varint'],
+        0x11 => ['SessionExpiryInterval', 'long'],
+        0x12 => ['AssignedClientIdentifier', 'utf8'],
+        0x13 => ['ServerKeepAlive', 'short'],
+        0x15 => ['AuthenticationMethod', 'utf8'],
+        0x16 => ['AuthenticationData', 'binary'],
+        0x17 => ['RequestProblemInformation', 'byte'],
+        0x18 => ['WillDelayInterval', 'long'],
+        0x19 => ['RequestResponseInformation', 'byte'],
+        0x1a => ['ResponseInformation', 'utf8'],
+        0x1c => ['ServerReference', 'utf8'],
+        0x1f => ['ReasonString', 'utf8'],
+        0x21 => ['ReceiveMaximum', 'short'],
+        0x22 => ['TopicAliasMaximum', 'short'],
+        0x23 => ['TopicAlias', 'short'],
+        0x24 => ['MaximumQoS', 'byte'],
+        0x25 => ['RetainAvailable', 'byte'],
+        0x26 => ['UserProperties', 'pair'],
+        0x27 => ['MaximumPacketSize', 'long'],
+        0x28 => ['WildcardSubscriptionAvailable', 'byte'],
+        0x29 => ['SubscriptionIdentifierAvailable', 'byte'],
+        0x2a => ['SharedSubscriptionAvailable', 'byte']
+    ];
+
+    private int $offset = 0;
+
+    public function __construct(private readonly string $data)
+    {
+    }
+
+    public static function frame(int $header, string $body = ''): string
+    {
+        $packet = chr($header) . self::variable(strlen($body)) . $body;
+        if (strlen($packet) > self::LIMIT) {
+            throw new RuntimeException('The MQTT packet exceeds the client limit of 1 MiB.');
+        }
+        return $packet;
+    }
+
+    public static function takeFrame(string &$buffer): ?array
+    {
+        if (strlen($buffer) < 2) {
+            return null;
+        }
+        $cursor = new self($buffer);
+        $header = $cursor->byte();
+        $length = $cursor->variableNumber(true);
+        if ($length === null) {
+            return null;
+        }
+        $size = $cursor->offset + $length;
+        if ($size > self::LIMIT) {
+            throw new RuntimeException('The MQTT packet exceeds the client limit of 1 MiB.');
+        }
+        if (strlen($buffer) < $size) {
+            return null;
+        }
+        $packet = new self($cursor->read($length));
+        $buffer = substr($buffer, $size);
+        return [$header, $packet];
+    }
+
+    public static function connect(string $id, string $user, #[\SensitiveParameter] string $password, int $keepAlive): string
+    {
+        $flags = 0x02 | ($user !== '' ? 0x80 : 0) | ($password !== '' ? 0x40 : 0);
+        return self::frame(0x10, "\x00\x04MQTT\x05" . chr($flags) . pack('n', $keepAlive)
+            . self::properties(['MaximumPacketSize' => self::LIMIT, 'ReceiveMaximum' => 32], ['MaximumPacketSize', 'ReceiveMaximum'])
+            . self::field($id, true) . ($user === '' ? '' : self::field($user, true))
+            . ($password === '' ? '' : self::field($password, false)));
+    }
+
+    public static function properties(array $properties, array $allowed): string
+    {
+        $body = '';
+        foreach ($properties as $name => $value) {
+            if (!in_array($name, $allowed, true)) {
+                throw new RuntimeException('The MQTT property is unavailable for this packet.');
+            }
+            $id = array_search($name, array_column(self::PROPERTIES, 0), true);
+            $id = array_keys(self::PROPERTIES)[$id];
+            $type = self::PROPERTIES[$id][1];
+            if ($type === 'pair') {
+                if (!is_array($value) || !array_is_list($value)) {
+                    throw new RuntimeException('Enter MQTT user properties as a list of name and value pairs.');
+                }
+                foreach ($value as $pair) {
+                    if (!is_array($pair) || !array_is_list($pair) || count($pair) !== 2) {
+                        throw new RuntimeException('Enter MQTT user properties as a list of name and value pairs.');
+                    }
+                    $body .= chr($id) . self::encodeValue('utf8', $pair[0]) . self::encodeValue('utf8', $pair[1]);
+                }
+            } else {
+                if (($name === 'PayloadFormatIndicator' && !in_array($value, [0, 1], true))
+                    || ($name === 'ResponseTopic' && (!is_string($value) || !self::isTopic($value, false)))) {
+                    throw new RuntimeException('Enter a valid MQTT property value.');
+                }
+                $body .= chr($id) . self::encodeValue($type, $value);
+            }
+        }
+        return self::variable(strlen($body)) . $body;
+    }
+
+    public function readProperties(array $allowed): array
+    {
+        $properties = new self($this->read($this->variableNumber()));
+        $result = [];
+        while (!$properties->empty()) {
+            $id = $properties->variableNumber();
+            [$name, $type] = self::PROPERTIES[$id] ?? ['', ''];
+            if (!in_array($name, $allowed, true) || (isset($result[$name]) && !in_array($type, ['pair', 'varint'], true))) {
+                throw new RuntimeException('The broker returned invalid MQTT properties.');
+            }
+            $value = match ($type) {
+                'byte'   => $properties->byte(),
+                'short'  => $properties->short(),
+                'long'   => unpack('N', $properties->read(4))[1],
+                'utf8'   => $properties->readField(true),
+                'binary' => $properties->readField(false),
+                'varint' => $properties->variableNumber(),
+                'pair'   => [$properties->readField(true), $properties->readField(true)]
+            };
+            if (in_array($type, ['pair', 'varint'], true)) {
+                $result[$name][] = $value;
+            } else {
+                $result[$name] = $value;
+            }
+        }
+        return $result;
+    }
+
+    public static function isTopic(string $value, bool $filter): bool
+    {
+        if ($value === '' || !self::isUtf8($value) || strlen($value) > 65535) {
+            return false;
+        }
+        if (!$filter) {
+            return strpbrk($value, '+#') === false;
+        }
+        if (str_starts_with($value, '$share/')) {
+            $parts = explode('/', $value, 3);
+            if (count($parts) !== 3 || $parts[1] === '' || strpbrk($parts[1], '+#') !== false || $parts[2] === '') {
+                return false;
+            }
+            $value = $parts[2];
+        }
+        $levels = explode('/', $value);
+        foreach ($levels as $index => $level) {
+            if ((str_contains($level, '+') && $level !== '+')
+                || (str_contains($level, '#') && ($level !== '#' || $index !== count($levels) - 1))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static function field(string $value, bool $utf8): string
+    {
+        $length = strlen($value);
+        if ($length > 65535 || ($utf8 && !self::isUtf8($value))) {
+            throw new RuntimeException('Enter a valid MQTT string of at most 65535 bytes.');
+        }
+        return pack('n', $length) . $value;
+    }
+
+    public function readField(bool $utf8): string
+    {
+        $value = $this->read($this->short());
+        if ($utf8 && !self::isUtf8($value)) {
+            throw new RuntimeException('The broker sent an invalid MQTT string.');
+        }
+        return $value;
+    }
+
+    public function short(): int
+    {
+        return unpack('n', $this->read(2))[1];
+    }
+
+    public function byte(): int
+    {
+        return ord($this->read(1));
+    }
+
+    public function empty(): bool
+    {
+        return $this->offset === strlen($this->data);
+    }
+
+    public function rest(): string
+    {
+        return $this->read(strlen($this->data) - $this->offset);
+    }
+
+    private static function isUtf8(string $value): bool
+    {
+        return !str_contains($value, "\0") && mb_check_encoding($value, 'UTF-8');
+    }
+
+    private static function encodeValue(string $type, mixed $value): string
+    {
+        return match (true) {
+            $type === 'byte' && is_int($value) && $value >= 0 && $value <= 255               => chr($value),
+            $type === 'long' && is_int($value) && $value >= 0 && $value <= 4294967295        => pack('N', $value),
+            $type === 'short' && is_int($value) && $value >= 0 && $value <= 65535            => pack('n', $value),
+            $type === 'utf8' && is_string($value)                                            => self::field($value, true),
+            $type === 'binary' && is_string($value) && base64_decode($value, true) !== false => self::field(base64_decode($value, true), false),
+            default                                                                          => throw new RuntimeException('Enter a valid MQTT property value.')
+        };
+    }
+
+    private static function variable(int $number): string
+    {
+        if ($number < 0 || $number > 268435455) {
+            throw new RuntimeException('The MQTT packet is too large.');
+        }
+        $encoded = '';
+        do {
+            $byte = $number & 0x7f;
+            $number >>= 7;
+            $encoded .= chr($number > 0 ? ($byte | 0x80) : $byte);
+        } while ($number > 0);
+        return $encoded;
+    }
+
+    private function variableNumber(bool $allowPartial = false): ?int
+    {
+        $value = 0;
+        for ($shift = 0; $shift < 28; $shift += 7) {
+            if ($allowPartial && $this->empty()) {
+                return null;
+            }
+            $byte = $this->byte();
+            $value |= ($byte & 0x7f) << $shift;
+            if ($byte < 128 && ($shift === 0 || $byte > 0)) {
+                return $value;
+            }
+            if ($byte < 128) {
+                break;
+            }
+        }
+        throw new RuntimeException('The broker sent an invalid MQTT length.');
+    }
+
+    private function read(int $length): string
+    {
+        if ($length > strlen($this->data) - $this->offset) {
+            throw new RuntimeException('The broker sent an incomplete MQTT packet.');
+        }
+        $value = substr($this->data, $this->offset, $length);
+        $this->offset += $length;
+        return $value;
+    }
+}

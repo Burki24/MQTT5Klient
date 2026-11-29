@@ -7,7 +7,7 @@
 [![Tests](https://github.com/Burki24/Symcon_Mosqitto/actions/workflows/tests.yml/badge.svg?branch=dev)](https://github.com/Burki24/Symcon_Mosqitto/actions/workflows/tests.yml?query=branch%3Adev)
 [![PayPal.Me](https://img.shields.io/badge/PayPal-Me-lightblue.svg)](#spenden)
 
-Diese Symcon-Bibliothek stellt einen lokalen Eclipse-Mosquitto-Broker für MQTT 5 und MQTT 3.1.1 bereit. Installation und Bedienung erfolgen in der Verwaltungskonsole.
+Diese Symcon-Bibliothek stellt einen lokalen Eclipse-Mosquitto-Broker für MQTT 5 und MQTT 3.1.1 bereit. MQTT‑5-Bridges verbinden Broker-Instanzen. Mit dem eigenen MQTT‑5-Klienten kann Symcon Nachrichten senden und empfangen. Installation und Bedienung erfolgen in der Verwaltungskonsole.
 
 ## Voraussetzungen
 
@@ -16,7 +16,10 @@ Diese Symcon-Bibliothek stellt einen lokalen Eclipse-Mosquitto-Broker für MQTT 
 
 ## Installation und Einrichtung
 
-Binde die Bibliothek über **Module Control** ein und lege eine Instanz **Mosquitto Broker** an. Die [Anleitung zur Instanz](MosquittoBroker/README.md) beschreibt die Einrichtung und den Betrieb.
+Binde die Bibliothek über **Module Control** ein und lege die benötigten Instanzen an.
+
+- [Mosquitto Broker](MosquittoBroker/README.md) installiert und verwaltet einen Broker. Mehrere Instanzen können über MQTT‑5-Bridges Topics austauschen.
+- [MQTT 5 Client](Mqtt5Client/README.md) verbindet Symcon per MQTT 5 mit einem lokalen oder entfernten Broker.
 
 Die [Änderungshistorie](CHANGELOG.md) listet neue Funktionen.
 

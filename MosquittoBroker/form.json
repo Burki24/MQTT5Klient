@@ -28,6 +28,116 @@
             "caption": "Start Mosquitto when Symcon starts"
         },
         {
+            "type": "ExpansionPanel",
+            "caption": "MQTT 5 bridges",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "For two brokers on this host, use 127.0.0.1 and the port of the other broker. Configure a bidirectional route on one broker only."
+                },
+                {
+                    "type": "List",
+                    "name": "Bridges",
+                    "caption": "Bridge rules",
+                    "rowCount": 5,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Bridge name",
+                            "name": "Name",
+                            "width": "110px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Target host",
+                            "name": "Host",
+                            "width": "150px",
+                            "add": "127.0.0.1",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Target port",
+                            "name": "Port",
+                            "width": "90px",
+                            "add": 1884,
+                            "edit": {
+                                "type": "NumberSpinner",
+                                "minimum": 1,
+                                "maximum": 65535
+                            }
+                        },
+                        {
+                            "caption": "Topic filter",
+                            "name": "Topic",
+                            "width": "auto",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Direction",
+                            "name": "Direction",
+                            "width": "120px",
+                            "add": "out",
+                            "edit": {
+                                "type": "Select",
+                                "options": [
+                                    {
+                                        "caption": "Outgoing",
+                                        "value": "out"
+                                    },
+                                    {
+                                        "caption": "Incoming",
+                                        "value": "in"
+                                    },
+                                    {
+                                        "caption": "Both directions",
+                                        "value": "both"
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "caption": "QoS",
+                            "name": "QoS",
+                            "width": "65px",
+                            "add": 1,
+                            "edit": {
+                                "type": "NumberSpinner",
+                                "minimum": 0,
+                                "maximum": 2
+                            }
+                        },
+                        {
+                            "caption": "Local prefix",
+                            "name": "LocalPrefix",
+                            "width": "125px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Remote prefix",
+                            "name": "RemotePrefix",
+                            "width": "125px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        {
             "type": "Button",
             "name": "CheckPortButton",
             "caption": "Check MQTT port",
@@ -51,6 +161,40 @@
         }
     ],
     "actions": [
+        {
+            "type": "PopupButton",
+            "caption": "Set bridge credentials",
+            "popup": {
+                "caption": "Credentials for the target broker",
+                "items": [
+                    {
+                        "type": "Label",
+                        "caption": "Save the bridge rule first. Leave both credential fields empty to remove the login for this bridge."
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "BridgeName",
+                        "caption": "Bridge name"
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "BridgeUsername",
+                        "caption": "Username"
+                    },
+                    {
+                        "type": "PasswordTextBox",
+                        "name": "BridgePassword",
+                        "caption": "Password"
+                    }
+                ],
+                "buttons": [
+                    {
+                        "caption": "Save credentials",
+                        "onClick": "IPS_RequestAction($id, 'SaveBridgeCredentials', json_encode(['name' => $BridgeName, 'username' => $BridgeUsername, 'password' => $BridgePassword]));"
+                    }
+                ]
+            }
+        },
         {
             "type": "PopupButton",
             "caption": "Test MQTT connection",

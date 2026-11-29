@@ -1,0 +1,235 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Burki24\MosquittoBroker\Mqtt5;
+
+use RuntimeException;
+
+final class Session
+{
+    public const PROBLEM_PROPERTIES = ['ReasonString', 'UserProperties'];
+
+    public function __construct(public array $state)
+    {
+    }
+
+    public function receive(int $header, Packet $packet): array
+    {
+        if ($this->state['phase'] === 'connecting' && $header !== 0x20) {
+            throw new RuntimeException('The broker did not return an MQTT 5 CONNACK.');
+        }
+        return match (true) {
+            $header === 0x20           => $this->connected($packet),
+            ($header & 0xf0) === 0x30  => $this->incomingPublish($header, $packet),
+            $header === 0x40           => $this->acknowledge($packet, 'PUBACK'),
+            $header === 0x50           => $this->acknowledge($packet, 'PUBREC'),
+            $header === 0x62           => $this->releaseMessage($packet),
+            $header === 0x70           => $this->acknowledge($packet, 'PUBCOMP'),
+            $header === 0x90           => $this->subscriptionResult($packet),
+            $header === 0xd0           => $this->pong($packet),
+            $header === 0xe0           => $this->disconnected($packet),
+            default                    => throw new RuntimeException('The broker returned an unexpected MQTT 5 packet.')
+        };
+    }
+
+    public function subscribe(array $subscriptions): string
+    {
+        $body = '';
+        foreach ($subscriptions as $row) {
+            $topic = $row['Topic'] ?? null;
+            $qos = $row['QoS'] ?? null;
+            $noLocal = $row['NoLocal'] ?? false;
+            if (!is_string($topic) || !Packet::isTopic($topic, true) || !in_array($qos, [0, 1, 2], true)
+                || !is_bool($noLocal) || ($noLocal && str_starts_with($topic, '$share/'))) {
+                throw new RuntimeException('Enter a valid subscription topic filter and QoS.');
+            }
+            $body .= Packet::field($topic, true) . chr($qos | ($noLocal ? 4 : 0));
+        }
+        if ($body === '') {
+            return '';
+        }
+        $id = $this->nextIdentifier();
+        $packet = $this->outgoing(0x82, pack('n', $id) . "\0" . $body);
+        $this->state['subscribe'][$id] = array_column($subscriptions, 'Topic');
+        return $packet;
+    }
+
+    public function publish(string $topic, string $payload, int $qos, bool $retain, array $properties): array
+    {
+        if (!Packet::isTopic($topic, false) || $qos < 0 || $qos > 2) {
+            throw new RuntimeException('Enter a valid publish topic and QoS.');
+        }
+        if (($properties['PayloadFormatIndicator'] ?? 0) === 1 && !mb_check_encoding($payload, 'UTF-8')) {
+            throw new RuntimeException('The message payload must be valid UTF-8.');
+        }
+        $limits = $this->state['limits'];
+        if ($qos > ($limits['MaximumQoS'] ?? 2) || ($retain && ($limits['RetainAvailable'] ?? 1) === 0)) {
+            throw new RuntimeException('The broker does not support the selected QoS or retained messages.');
+        }
+        if ($qos > 0 && count($this->state['outgoing']) >= min(32, $limits['ReceiveMaximum'] ?? 65535)) {
+            throw new RuntimeException('Too many MQTT messages are awaiting confirmation.');
+        }
+        $id = $qos === 0 ? 0 : $this->nextIdentifier();
+        $body = Packet::field($topic, true) . ($id === 0 ? '' : pack('n', $id));
+        $body .= Packet::properties($properties, Packet::PUBLISH_PROPERTIES) . $payload;
+        $frame = $this->outgoing(0x30 | ($qos << 1) | (int) $retain, $body);
+        if ($id !== 0) {
+            $this->state['outgoing'][$id] = ['expected' => $qos === 1 ? 'PUBACK' : 'PUBREC', 'since' => time()];
+        }
+        return [$id, $frame];
+    }
+
+    private function connected(Packet $packet): array
+    {
+        $flags = $packet->byte();
+        $reason = $packet->byte();
+        $properties = $packet->readProperties(Packet::CONNACK_PROPERTIES);
+        if ($this->state['phase'] !== 'connecting' || $flags !== 0 || !$packet->empty()
+            || ($properties['ReceiveMaximum'] ?? 1) === 0 || ($properties['MaximumPacketSize'] ?? 1) === 0) {
+            throw new RuntimeException('The broker returned an invalid MQTT 5 CONNACK.');
+        }
+        if ($reason === 0x86 || $reason === 0x87) {
+            throw new RuntimeException('The MQTT broker rejected the login.', $reason);
+        }
+        if ($reason !== 0) {
+            throw new RuntimeException('The MQTT broker refused the MQTT 5 connection.', $reason);
+        }
+        $this->state['phase'] = 'online';
+        $this->state['keepAlive'] = $properties['ServerKeepAlive'] ?? $this->state['keepAlive'];
+        $this->state['limits'] = $properties;
+        return ['connected' => true];
+    }
+
+    private function incomingPublish(int $header, Packet $packet): array
+    {
+        $qos = ($header >> 1) & 3;
+        $topic = $packet->readField(true);
+        $id = $qos === 0 ? 0 : $this->packetIdentifier($packet);
+        if ($qos === 3 || ($qos === 0 && ($header & 8) !== 0) || !Packet::isTopic($topic, false)) {
+            throw new RuntimeException('The broker returned an invalid MQTT publication.');
+        }
+        $properties = $packet->readProperties([...Packet::PUBLISH_PROPERTIES, 'SubscriptionIdentifiers']);
+        if (isset($properties['CorrelationData'])) {
+            $properties['CorrelationData'] = base64_encode($properties['CorrelationData']);
+        }
+        $message = [
+            'Topic'         => $topic,
+            'PayloadBase64' => base64_encode($packet->rest()),
+            'QoS'           => $qos,
+            'Retain'        => ($header & 1) !== 0,
+            'Duplicate'     => ($header & 8) !== 0,
+            'Properties'    => $properties
+        ];
+        if ($qos === 2) {
+            if (!isset($this->state['incoming'][$id]) && count($this->state['incoming']) >= 32) {
+                throw new RuntimeException('Too many MQTT messages are awaiting confirmation.');
+            }
+            $this->state['incoming'][$id] ??= $message;
+            return ['reply' => Packet::frame(0x50, pack('n', $id))];
+        }
+        return ['message' => $message, 'reply' => $qos === 1 ? Packet::frame(0x40, pack('n', $id)) : ''];
+    }
+
+    private function releaseMessage(Packet $packet): array
+    {
+        [$id, $reason] = $this->readAcknowledgement($packet);
+        $message = $this->state['incoming'][$id] ?? null;
+        unset($this->state['incoming'][$id]);
+        return [
+            'message' => $reason < 0x80 ? $message : null,
+            'reply'   => Packet::frame(0x70, pack('n', $id) . ($message === null ? "\x92" : ''))
+        ];
+    }
+
+    private function acknowledge(Packet $packet, string $type): array
+    {
+        [$id, $reason] = $this->readAcknowledgement($packet);
+        $expected = $this->state['outgoing'][$id]['expected'] ?? '';
+        if ($type === 'PUBREC' && $reason < 0x80 && in_array($expected, ['PUBREC', 'PUBCOMP'], true)) {
+            $this->state['outgoing'][$id] = ['expected' => 'PUBCOMP', 'since' => time()];
+            return ['reply' => Packet::frame(0x62, pack('n', $id))];
+        }
+        if ($expected !== $type) {
+            throw new RuntimeException('The broker sent an unexpected MQTT publication confirmation.');
+        }
+        unset($this->state['outgoing'][$id]);
+        return ['publication' => ['PacketId' => $id, 'ReasonCode' => $reason]];
+    }
+
+    private function subscriptionResult(Packet $packet): array
+    {
+        $id = $this->packetIdentifier($packet);
+        $packet->readProperties(self::PROBLEM_PROPERTIES);
+        $reasons = array_values(unpack('C*', $packet->rest()));
+        $topics = $this->state['subscribe'][$id] ?? null;
+        if ($topics === null || count($topics) !== count($reasons)) {
+            throw new RuntimeException('The broker returned an invalid MQTT subscription confirmation.');
+        }
+        unset($this->state['subscribe'][$id]);
+        return ['subscriptions' => array_map(static fn (string $topic, int $reason): array => [
+            'Topic' => $topic, 'ReasonCode' => $reason
+        ], $topics, $reasons)];
+    }
+
+    private function pong(Packet $packet): array
+    {
+        if (!$packet->empty() || $this->state['ping'] === 0) {
+            throw new RuntimeException('The broker returned an unexpected MQTT keepalive reply.');
+        }
+        $this->state['ping'] = 0;
+        return [];
+    }
+
+    private function disconnected(Packet $packet): never
+    {
+        $reason = $packet->empty() ? 0 : $packet->byte();
+        if (!$packet->empty()) {
+            $packet->readProperties(['SessionExpiryInterval', 'ServerReference', ...self::PROBLEM_PROPERTIES]);
+        }
+        if (!$packet->empty()) {
+            throw new RuntimeException('The broker returned an invalid MQTT disconnect packet.');
+        }
+        throw new RuntimeException('The broker closed the MQTT 5 session.', $reason);
+    }
+
+    private function readAcknowledgement(Packet $packet): array
+    {
+        $id = $this->packetIdentifier($packet);
+        $reason = $packet->empty() ? 0 : $packet->byte();
+        if (!$packet->empty()) {
+            $packet->readProperties(self::PROBLEM_PROPERTIES);
+        }
+        if (!$packet->empty()) {
+            throw new RuntimeException('The broker returned an invalid MQTT confirmation.');
+        }
+        return [$id, $reason];
+    }
+
+    private function packetIdentifier(Packet $packet): int
+    {
+        $id = $packet->short();
+        if ($id === 0) {
+            throw new RuntimeException('The broker returned an invalid MQTT packet identifier.');
+        }
+        return $id;
+    }
+
+    private function outgoing(int $header, string $body): string
+    {
+        $packet = Packet::frame($header, $body);
+        if (strlen($packet) > ($this->state['limits']['MaximumPacketSize'] ?? Packet::LIMIT)) {
+            throw new RuntimeException('The packet exceeds the MQTT broker size limit.');
+        }
+        return $packet;
+    }
+
+    private function nextIdentifier(): int
+    {
+        do {
+            $id = $this->state['identifier'] % 65535 + 1;
+            $this->state['identifier'] = $id;
+        } while (isset($this->state['outgoing'][$id]) || isset($this->state['subscribe'][$id]));
+        return $id;
+    }
+}

@@ -125,7 +125,7 @@ PS;
     {
         $this->powershell(self::MANAGE_ACCESS . "\n" . <<<'PS'
 Set-BrokerAccess (Get-Item -LiteralPath $brokerDirectory -Force)
-foreach ($name in 'credentials', 'mosquitto.db') {
+foreach ($name in 'credentials', 'mosquitto.db', 'mosquitto.conf') {
     $path = Join-Path $brokerDirectory $name
     if (Test-Path -LiteralPath $path) {
         $item = Get-Item -LiteralPath $path -Force
@@ -144,6 +144,11 @@ PS, false, 'Windows could not set broker file permissions.');
             false,
             'The MQTT credentials could not be saved.'
         );
+    }
+
+    protected function protectConfiguration(string $path): void
+    {
+        $this->protectCredentials($path);
     }
 
     protected function extractRuntime(string $work, string $runtime): void

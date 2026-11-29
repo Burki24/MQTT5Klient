@@ -10,12 +10,18 @@ use RecursiveIteratorIterator;
 use RuntimeException;
 use Throwable;
 
+require_once __DIR__ . '/BridgeConfiguration.php';
+
 abstract class Broker
 {
     public const VERSION = '2.1.4';
 
-    public function __construct(protected readonly string $directory)
-    {
+    public function __construct(
+        protected readonly string $directory,
+        private readonly string $bridges = '[]',
+        #[\SensitiveParameter]
+        private readonly string $bridgeCredentials = '{}'
+    ) {
     }
 
     abstract public function isRunning(): bool;
@@ -202,12 +208,10 @@ abstract class Broker
 
         $address = $allowLan ? '0.0.0.0' : '127.0.0.1';
         $config = "listener $port $address\nprotocol mqtt\npersistence true\nlog_dest none\n" . $this->platformConfiguration();
-        if ($credentials === null) {
-            return $config . "allow_anonymous true\n";
-        }
-        return $config . "allow_anonymous false\n"
+        $config .= $credentials === null ? "allow_anonymous true\n" : "allow_anonymous false\n"
             . 'plugin ' . $this->passwordPlugin() . "\nplugin_opt_password_file credentials\n"
             . "# Credentials SHA-256: $credentials\n";
+        return $config . BridgeConfiguration::render($this->bridges, $this->bridgeCredentials, $port, basename($this->directory));
     }
 
     public function appliedConfiguration(): ?string
@@ -455,11 +459,24 @@ abstract class Broker
         }
     }
 
+    protected function protectConfiguration(string $path): void
+    {
+        if (PHP_OS_FAMILY !== 'Windows' && (is_link($path) || !@chmod($path, 0600))) {
+            throw new RuntimeException('The broker configuration could not be protected.');
+        }
+    }
+
     private function writeFile(string $path, string $contents): void
     {
         $temporary = $path . '.' . bin2hex(random_bytes(8));
         try {
-            if (@file_put_contents($temporary, $contents) !== strlen($contents) || !@rename($temporary, $path)) {
+            if (@file_put_contents($temporary, $contents) !== strlen($contents)) {
+                throw new RuntimeException('A broker configuration file could not be saved.');
+            }
+            if (basename($path) === 'mosquitto.conf') {
+                $this->protectConfiguration($temporary);
+            }
+            if (!@rename($temporary, $path)) {
                 throw new RuntimeException('A broker configuration file could not be saved.');
             }
         } finally {

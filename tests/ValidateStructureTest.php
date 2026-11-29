@@ -11,5 +11,6 @@ final class ValidateStructureTest extends TestCaseSymconValidation
         $root = dirname(__DIR__);
         $this->validateLibrary($root);
         $this->validateModule($root . '/MosquittoBroker');
+        $this->validateModule($root . '/Mqtt5Client');
     }
 }

@@ -1,0 +1,18 @@
+{
+    "id": "{7B0A22DD-3D1D-4812-A178-64F11B37A17D}",
+    "name": "MQTT 5 Client",
+    "type": 2,
+    "vendor": "Burkhard Kneiseler",
+    "aliases": [],
+    "url": "https://mosquitto.org/",
+    "parentRequirements": [
+        "{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}"
+    ],
+    "childRequirements": [
+        "{8EF6815F-42F3-4259-8D45-85C1DCDB028E}"
+    ],
+    "implemented": [
+        "{018EF6B5-AB94-40C6-AA53-46943E824ACF}"
+    ],
+    "prefix": "MOSQ5"
+}
