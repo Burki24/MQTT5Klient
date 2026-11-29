@@ -2,6 +2,8 @@
 
 ## Neu
 
+- Eine neue Broker-Instanz kann den vorhandenen Mosquitto‑2.1-Dienst unter Windows x64 übernehmen. Laufzeit, Zugangsdaten und MQTT-Daten werden in den Instanzordner kopiert und sind anschließend in Updates und Symcon-Vollbackups eingeschlossen.
+
 - Zwei Mosquitto-Instanzen können ausgewählte Topics über eine native MQTT‑5-Bridge in einer oder beiden Richtungen austauschen. Topic-Präfixe und Zugangsdaten lassen sich je Ziel konfigurieren.
 - Die Instanz **MQTT 5 Client** sendet und empfängt MQTT‑5-Nachrichten mit QoS 0, 1 oder 2, Retain und MQTT‑5-Eigenschaften direkt in Symcon.
 - Die Instanz zeigt die letzten zehn Betriebsfehler mit Zeit, Aktion und Meldung in einer Fehlerhistorie.

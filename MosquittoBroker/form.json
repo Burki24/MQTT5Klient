@@ -155,6 +155,47 @@
             "onClick": "IPS_RequestAction($id, 'InstallAndStart', json_encode(['port' => $Port, 'allowLan' => $AllowLan]));"
         },
         {
+            "type": "ExpansionPanel",
+            "name": "AdoptionPanel",
+            "caption": "Adopt existing Windows broker",
+            "visible": false,
+            "items": [
+                {
+                    "type": "Button",
+                    "caption": "Check Windows Mosquitto service",
+                    "onClick": "IPS_RequestAction($id, 'InspectWindowsBroker', 0);"
+                },
+                {
+                    "type": "Label",
+                    "name": "AdoptionPreview",
+                    "caption": ""
+                },
+                {
+                    "type": "PopupButton",
+                    "name": "AdoptButton",
+                    "caption": "Adopt and start Mosquitto",
+                    "enabled": false,
+                    "popup": {
+                        "caption": "Adopt existing Windows broker",
+                        "items": [
+                            {
+                                "type": "CheckBox",
+                                "name": "AdoptionConfirmed",
+                                "caption": "Stop the original Windows service and let this instance manage the broker.",
+                                "value": false
+                            }
+                        ],
+                        "buttons": [
+                            {
+                                "caption": "Adopt and start Mosquitto",
+                                "onClick": "IPS_RequestAction($id, 'AdoptWindowsBroker', $AdoptionConfirmed);"
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
             "type": "Label",
             "name": "OperationMessage",
             "caption": ""

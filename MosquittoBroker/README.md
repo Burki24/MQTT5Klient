@@ -9,6 +9,23 @@ Die Instanz installiert und verwaltet einen lokalen Eclipse-Mosquitto-Broker fü
 3. Lege für Geräte im lokalen Netzwerk unter **MQTT-Zugangsdaten festlegen** einen Benutzer an. Aktiviere anschließend **Verbindungen aus dem lokalen Netzwerk zulassen**, übernimm die Änderung und klicke auf **Starten / Konfiguration anwenden**.
 4. Unter **Aktive MQTT-Anschlussdaten** findest du die Adresse und den Port, die der laufende Broker verwendet. Gespeicherte Änderungen erscheinen dort nach erfolgreichem Anwenden.
 
+## Vorhandenen Windows-Broker übernehmen
+
+Die Übernahme setzt unter Windows x64 einen regulär installierten **Mosquitto-2.1-Dienst** mit dem Dienstnamen `mosquitto` und dem Standardordner `%ProgramFiles%\mosquitto` voraus. Der Symcon-Dienst benötigt Lesezugriff auf die Quelldateien und Rechte zum Stoppen und Konfigurieren des Windows-Dienstes.
+
+1. Lege eine neue Instanz **Mosquitto Broker** an und öffne **Vorhandenen Windows-Broker übernehmen**.
+2. Klicke auf **Windows-Mosquitto-Dienst prüfen**. Die Vorschau zeigt die Version, den MQTT-Port, den LAN-Zugriff und den Autostart der vorhandenen Installation.
+3. Trage die erkannten Werte in die Instanz ein und übernimm die Einstellungen. Öffne **Mosquitto übernehmen und starten** und bestätige, dass der bisherige Windows-Dienst dafür gestoppt werden darf.
+4. Prüfe die aktiven Anschlussdaten. Geräte und MQTT-Klienten verwenden weiterhin den bisherigen Port und ihre bestehenden Zugangsdaten.
+
+Für die Übernahme unterstützt das Modul einen IPv4-MQTT-Listener auf `127.0.0.1` oder `0.0.0.0`, die integrierte Datei-Persistenz mit einem absoluten lokalen Datenpfad und bei Anmeldung das Standard-Passwortdatei-Plugin aus dem Mosquitto-Installationsordner. Die Prüfung meldet andere Konfigurationsoptionen, etwa TLS, zusätzliche Listener, fremde Plugins oder bereits eingerichtete Bridges. Bei unterstützten Einstellungen kann die übernommene Instanz anschließend eigene MQTT‑5-Bridges konfigurieren.
+
+Das Modul übernimmt die bestehende Laufzeit, die Passwort-Hashdatei und die persistente MQTT-Datenbank in seinen Instanzordner. Es stoppt und deaktiviert dazu den ursprünglichen Windows-Dienst. Dessen Dateien bleiben als Rückfall erhalten. Scheitert die Übernahme, stellt das Modul den vorherigen Dienstzustand wieder her.
+
+Für den übernommenen Broker gelten danach die unten beschriebenen Wartungs- und Sicherungsabläufe. Updates verwenden das geprüfte Paket der Library. Das Symcon-Vollbackup umfasst die übernommenen Daten und die Laufzeit im Instanzordner. Bei aktiviertem Symcon-Autostart startet der wiederhergestellte Broker aus diesem Ordner.
+
+Die Übernahme behält alle Konten aus der Passwortdatei. Wenn du später über **MQTT-Zugangsdaten festlegen** ein Konto speicherst, ersetzt dieses Konto die importierte Passwortdatei.
+
 ## Betrieb
 
 - Die Betriebsübersicht zeigt die installierte Mosquitto-Version, die gespeicherte Autostart-Einstellung und die aktiven Anschlussdaten.

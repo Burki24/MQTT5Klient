@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Burki24\MosquittoBroker;
 
 use RuntimeException;
+use Throwable;
 
 require_once __DIR__ . '/Broker.php';
+require_once __DIR__ . '/WindowsAdoptionConfiguration.php';
 
 final class WindowsBroker extends Broker
 {
@@ -88,6 +90,168 @@ PS, false, 'The broker could not be stopped.');
         }
     }
 
+    public function adoptionAvailable(): bool
+    {
+        foreach (['runtime', 'credentials', 'mosquitto.conf', 'mosquitto.db', 'adoption-pending.json', 'adopted.json'] as $name) {
+            if (file_exists($this->directory . '/' . $name) || is_link($this->directory . '/' . $name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public function hasPendingAdoption(): bool
+    {
+        return is_file($this->directory . '/adoption-pending.json');
+    }
+
+    public function inspectAdoption(): array
+    {
+        if (!$this->adoptionAvailable()) {
+            throw new RuntimeException('Adoption requires a fresh Mosquitto Broker instance.');
+        }
+        $result = $this->runPowerShell(<<<'PS'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$service = Get-CimInstance Win32_Service -Filter "Name='mosquitto'"
+if (!$service -or $service.StartMode -notin 'Auto','Manual' -or $service.State -notin 'Running','Stopped') { throw 'No eligible service' }
+$sourceDirectory = Join-Path $env:ProgramFiles 'mosquitto'
+$sourceExecutable = Join-Path $sourceDirectory 'mosquitto.exe'
+$sourceImage = '"' + $sourceExecutable + '" run'
+$configurationDir = [Environment]::GetEnvironmentVariable('MOSQUITTO_DIR', 'Machine')
+if ($service.PathName -ine $sourceImage -or !$configurationDir -or $configurationDir.TrimEnd('\','/') -ine $sourceDirectory) { throw 'Unexpected service layout' }
+$serviceEnvironment = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\mosquitto' -Name Environment -ErrorAction SilentlyContinue).Environment
+foreach ($entry in $serviceEnvironment) {
+    if ($entry -imatch '^MOSQUITTO_DIR=' -and $entry.Substring(14).TrimEnd('\','/') -ine $sourceDirectory) { throw 'Unexpected service configuration' }
+}
+$listeners = @()
+if ($service.State -eq 'Running') {
+    $listeners = @(Get-NetTCPConnection -State Listen -OwningProcess $service.ProcessId -ErrorAction SilentlyContinue | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" })
+}
+[ordered]@{
+    directory = $sourceDirectory.Replace('\', '/')
+    image = $service.PathName
+    mode = $service.StartMode
+    delayed = [bool]$service.DelayedAutoStart
+    running = $service.State -eq 'Running'
+    listeners = $listeners
+} | ConvertTo-Json -Compress
+PS, true, 'No supported Windows Mosquitto service was found.', false);
+        $source = json_decode($result, true, 512, JSON_THROW_ON_ERROR);
+        $directory = $source['directory'];
+        $paths = array_map(static fn (string $name): string => "$directory/$name", [...self::RUNTIME_FILES, 'mosquitto.conf']);
+        $this->validateAdoptionPaths($paths, null);
+        $header = @file_get_contents("$directory/mosquitto.exe", false, null, 0, 4096);
+        if ($header === false || strlen($header) < 64 || !str_starts_with($header, 'MZ')
+            || substr($header, unpack('V', $header, 60)[1], 6) !== "PE\0\0\x64\x86") {
+            throw new RuntimeException('Adoption requires the official Mosquitto 2.1 Windows x64 runtime.');
+        }
+        $configuration = @file_get_contents("$directory/mosquitto.conf", false, null, 0, 262145);
+        if ($configuration === false || strlen($configuration) > 262144) {
+            throw new RuntimeException('The Windows broker configuration could not be read.');
+        }
+        $settings = WindowsAdoptionConfiguration::read($configuration, $directory);
+        $listener = ($settings['allowLan'] ? '0.0.0.0:' : '127.0.0.1:') . $settings['port'];
+        if ($source['running'] && $source['listeners'] !== [$listener]) {
+            throw new RuntimeException('The Windows service listener does not match its configuration.');
+        }
+        $this->validateAdoptionPaths($settings['credentials'] === null ? [] : [$settings['credentials']], $settings['database']);
+        $help = $this->run(["$directory/mosquitto.exe", '-h'], 10, true, '', 'The Windows broker version could not be determined.', $directory);
+        if (preg_match('/^mosquitto version (2\.1\.\d+)(?:\s|$)/m', $help, $version) !== 1) {
+            throw new RuntimeException('Adoption requires the official Mosquitto 2.1 Windows x64 runtime.');
+        }
+        $source['version'] = $version[1];
+        $source['configurationHash'] = hash('sha256', $configuration);
+        $source += $settings;
+        $source['token'] = hash('sha256', json_encode($source, JSON_THROW_ON_ERROR));
+        return $source;
+    }
+
+    public function adopt(string $token, int $port, bool $allowLan, bool $autoStart): void
+    {
+        $source = $this->inspectAdoption();
+        if (!hash_equals($source['token'], $token)) {
+            throw new RuntimeException('The Windows service has changed. Check it again before adopting it.');
+        }
+        if ($port !== $source['port'] || $allowLan !== $source['allowLan'] || $autoStart !== ($source['mode'] === 'Auto')) {
+            throw new RuntimeException('Save the detected port, network access and autostart before adopting the broker.');
+        }
+        if (!is_dir($this->directory)) {
+            $this->makeDirectory($this->directory);
+        }
+        $this->prepareDirectory();
+        $stage = $this->directory . '/adoption-files';
+        $pending = $this->directory . '/adoption-pending.json';
+        $this->removeWorkDirectory($stage);
+        $this->makeDirectory($stage);
+        try {
+            foreach (self::RUNTIME_FILES as $name) {
+                $this->copyAdoptionFile($source['directory'] . '/' . $name, "$stage/$name");
+            }
+            $this->writeFile($stage . '/version', $source['version']);
+            if (@hash_file('sha256', $source['directory'] . '/mosquitto.conf') !== $source['configurationHash']) {
+                throw new RuntimeException('The Windows service has changed. Check it again before adopting it.');
+            }
+            // Publish the rollback instructions before changing the original service.
+            $this->writeFile($pending, json_encode($source, JSON_THROW_ON_ERROR));
+            $this->changeAdoptionService($source, false);
+            $this->validateAdoptionPaths($source['credentials'] === null ? [] : [$source['credentials']], $source['database']);
+            if ($source['running'] || is_file($source['database'])) {
+                $this->copyAdoptionFile($source['database'], $this->directory . '/mosquitto.db');
+            }
+            if ($source['credentials'] !== null) {
+                $this->copyAdoptionFile($source['credentials'], $this->directory . '/credentials');
+            }
+            if (!@rename($stage, $this->directory . '/runtime')) {
+                throw new RuntimeException('The Windows broker files could not be imported.');
+            }
+            $this->prepareDirectory();
+            $this->start($port, $allowLan);
+            $expected = $source['credentials'] === null
+                ? 'MQTT connection successful.'
+                : 'The MQTT port is reachable, but the broker rejected the login.';
+            if ($this->testConnection('', '') !== $expected) {
+                throw new RuntimeException('The imported broker did not pass its MQTT connection test.');
+            }
+            if (!@rename($pending, $this->directory . '/adopted.json')) {
+                throw new RuntimeException('The Windows broker adoption could not be finalized.');
+            }
+        } catch (Throwable $error) {
+            if ($this->hasPendingAdoption()) {
+                $this->recoverAdoption();
+            }
+            throw $error;
+        } finally {
+            $this->removeWorkDirectory($stage);
+        }
+    }
+
+    public function recoverAdoption(): void
+    {
+        $pending = $this->directory . '/adoption-pending.json';
+        if (!$this->hasPendingAdoption()) {
+            return;
+        }
+        try {
+            $this->prepareDirectory();
+            $source = json_decode(file_get_contents($pending), true, 512, JSON_THROW_ON_ERROR);
+            $this->stop();
+            $this->changeAdoptionService($source, true);
+            foreach (['credentials', 'mosquitto.conf', 'mosquitto.db', 'mosquitto.db.new'] as $name) {
+                $path = $this->directory . '/' . $name;
+                if ((file_exists($path) || is_link($path)) && !@unlink($path)) {
+                    throw new RuntimeException('The imported files could not be removed.');
+                }
+            }
+            $this->removeWorkDirectory($this->directory . '/runtime');
+            $this->removeWorkDirectory($this->directory . '/adoption-files');
+            if ($this->hasRuntime() || !@unlink($pending)) {
+                throw new RuntimeException('The imported files could not be removed.');
+            }
+        } catch (Throwable $error) {
+            throw new RuntimeException('The previous Windows broker could not be restored after adoption.', 0, $error);
+        }
+    }
+
     protected function runtimeFiles(): array
     {
         return self::RUNTIME_FILES;
@@ -125,7 +289,7 @@ PS;
     {
         $this->powershell(self::MANAGE_ACCESS . "\n" . <<<'PS'
 Set-BrokerAccess (Get-Item -LiteralPath $brokerDirectory -Force)
-foreach ($name in 'credentials', 'mosquitto.db', 'mosquitto.conf') {
+foreach ($name in 'credentials', 'mosquitto.db', 'mosquitto.conf', 'adoption-pending.json', 'adopted.json') {
     $path = Join-Path $brokerDirectory $name
     if (Test-Path -LiteralPath $path) {
         $item = Get-Item -LiteralPath $path -Force
@@ -206,6 +370,78 @@ PS, true, 'Mosquitto could not start with the saved configuration.');
             usleep(50000);
         }
         throw new RuntimeException('Mosquitto did not open its MQTT listener.');
+    }
+
+    private function changeAdoptionService(array $source, bool $restore): void
+    {
+        if (!in_array($source['mode'], ['Auto', 'Manual'], true)) {
+            throw new RuntimeException('The original Windows Mosquitto service could not be changed.');
+        }
+        $image = str_replace("'", "''", $source['image']);
+        $mode = $source['mode'] === 'Auto' ? ($source['delayed'] ? 'delayed-auto' : 'auto') : 'demand';
+        $script = <<<'PS'
+$service = Get-CimInstance Win32_Service -Filter "Name='mosquitto'"
+if (!$service -or $service.PathName -ine $expectedImage) { throw 'The service changed' }
+PS;
+        if ($restore) {
+            $script .= "\nif (\$service.StartMode -notin 'Disabled',\$expectedMode) { throw 'The service changed' }\n"
+                . "& (Join-Path \$env:SystemRoot 'System32\\sc.exe') config mosquitto start= $mode\n"
+                . "if (\$LASTEXITCODE -ne 0) { throw 'Service configuration failed' }\n";
+            if ($source['running']) {
+                $script .= "Start-Service -Name mosquitto\n";
+            }
+        } else {
+            $script .= <<<'PS'
+
+if ($service.StartMode -ne $expectedMode -or $service.State -ne $expectedState) { throw 'The service changed' }
+Set-Service -Name mosquitto -StartupType Disabled
+if ($service.State -eq 'Running') {
+    $process = Get-Process -Id $service.ProcessId
+    Stop-Service -Name mosquitto
+    if (!$process.WaitForExit(7500)) { throw 'The service process did not exit' }
+}
+PS;
+        }
+        $state = $source['running'] ? 'Running' : 'Stopped';
+        $this->runPowerShell(
+            "\$expectedImage = '$image'\n\$expectedMode = '{$source['mode']}'\n\$expectedState = '$state'\n$script",
+            false,
+            'The original Windows Mosquitto service could not be changed.',
+            false
+        );
+    }
+
+    private function validateAdoptionPaths(array $files, ?string $database): void
+    {
+        $input = base64_encode(json_encode(['files' => $files, 'database' => $database], JSON_THROW_ON_ERROR));
+        $script = <<<'PS'
+function Check-SourcePath($path, $isDirectory) {
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.PSIsContainer -ne $isDirectory) { throw 'Unexpected source file type' }
+    if (!$item.PSIsContainer) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected source link' }
+        $item = $item.Directory
+    }
+    while ($item) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected source link' }
+        $item = $item.Parent
+    }
+}
+$source = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($sourceInput)) | ConvertFrom-Json
+foreach ($file in $source.files) { Check-SourcePath $file $false }
+if ($source.database) {
+    Check-SourcePath (Split-Path -Parent $source.database) $true
+    if (Test-Path -LiteralPath $source.database) { Check-SourcePath $source.database $false }
+}
+PS;
+        $this->runPowerShell("\$sourceInput = '$input'\n$script", false, 'The Windows broker files could not be read safely.', false);
+    }
+
+    private function copyAdoptionFile(string $source, string $destination): void
+    {
+        if (!is_file($source) || is_link($source) || !@copy($source, $destination)) {
+            throw new RuntimeException('The Windows broker files could not be imported.');
+        }
     }
 
     private function powershell(

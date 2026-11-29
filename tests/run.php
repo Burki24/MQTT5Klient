@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Burki24\MosquittoBroker\Broker;
 use Burki24\MosquittoBroker\LinuxBroker;
+use Burki24\MosquittoBroker\WindowsAdoptionConfiguration;
 use Burki24\MosquittoBroker\WindowsBroker;
 
 require_once __DIR__ . '/stubs/autoload.php';
@@ -19,6 +20,44 @@ function check(bool $result, string $description): void
 function statusIs(int $instance, int $status): bool
 {
     return IPS_GetInstance($instance)['InstanceStatus'] === $status;
+}
+
+function checkWindowsAdoptionConfiguration(): void
+{
+    $configuration = <<<'CONF'
+# Settings from the existing Windows service.
+listener 1884 0.0.0.0
+protocol mqtt
+allow_anonymous false
+plugin C:\Program Files\mosquitto\mosquitto_password_file.dll
+plugin_opt_password_file C:\ProgramData\Mosquitto\data\users.txt
+persistence true
+persistence_location C:\ProgramData\Mosquitto\data\
+persistence_file state.db
+CONF;
+    $sourceDirectory = 'C:/Program Files/mosquitto';
+    check(WindowsAdoptionConfiguration::read($configuration, $sourceDirectory) === [
+        'port'        => 1884,
+        'allowLan'    => true,
+        'database'    => 'C:/ProgramData/Mosquitto/data/state.db',
+        'credentials' => 'C:/ProgramData/Mosquitto/data/users.txt'
+    ], 'The Windows service configuration did not preserve the listener, credentials and database.');
+    foreach ([
+        $configuration . "\nlistener 1885 127.0.0.1",
+        $configuration . "\ninclude_dir C:\\custom",
+        str_replace('C:\Program Files\mosquitto', 'C:\Other', $configuration),
+        str_replace('allow_anonymous false', 'allow_anonymous true', $configuration),
+        str_replace('state.db', 'NUL.txt', $configuration),
+        str_replace('persistence true', 'persistence false', $configuration),
+        str_replace('C:\ProgramData\Mosquitto\data', '//server/share', $configuration)
+    ] as $unsupported) {
+        try {
+            WindowsAdoptionConfiguration::read($unsupported, $sourceDirectory);
+        } catch (RuntimeException) {
+            continue;
+        }
+        check(false, 'An unsupported Windows broker configuration was accepted.');
+    }
 }
 
 function mqttConnectionTest(int $instance, string $username = '', #[SensitiveParameter] string $password = ''): string
@@ -105,8 +144,10 @@ $root = dirname(__DIR__);
 $modulePath = $root . '/MosquittoBroker';
 $module = json_decode(file_get_contents($modulePath . '/module.json'), true, 512, JSON_THROW_ON_ERROR);
 require_once $modulePath . '/BridgeConfiguration.php';
+require_once $modulePath . '/WindowsAdoptionConfiguration.php';
 checkMqtt5Protocol();
 checkBridgeConfiguration();
+checkWindowsAdoptionConfiguration();
 $library = json_decode(file_get_contents($root . '/library.json'), true, 512, JSON_THROW_ON_ERROR);
 IPS\Kernel::reset();
 IPS\ModuleLoader::loadSingleModule($modulePath, $library['id']);
@@ -246,6 +287,7 @@ check($historyRows() === [], 'A new instance must have an empty error history.')
 check($initialForm['BrokerOverview']['caption'] === 'Mosquitto is not installed. · Autostart off', 'The initial overview must show the installation and autostart state.');
 check($initialForm['ActiveConnection']['caption'] === 'No active MQTT connection.', 'A fresh instance must show that it has no active connection.');
 check(isset($initialForm['Port'], $initialForm['AllowLan'], $initialForm['CheckPortButton'], $initialForm['InstallAndStartButton']), 'The port settings and their buttons must share one Symcon form scope.');
+check($initialForm['AdoptionPanel']['visible'] === WindowsBroker::isSupported(), 'Service adoption must be offered only on supported Windows systems.');
 check(IPS_GetProperty($instance, 'Port') === 1883, 'The default MQTT port is incorrect.');
 check(!IPS_GetProperty($instance, 'AllowLan') && !IPS_GetProperty($instance, 'AutoStart'), 'LAN access or autostart is enabled by default.');
 

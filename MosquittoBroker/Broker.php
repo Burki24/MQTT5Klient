@@ -466,7 +466,7 @@ abstract class Broker
         }
     }
 
-    private function writeFile(string $path, string $contents): void
+    protected function writeFile(string $path, #[\SensitiveParameter] string $contents): void
     {
         $temporary = $path . '.' . bin2hex(random_bytes(8));
         try {
@@ -484,6 +484,25 @@ abstract class Broker
                 @unlink($temporary);
             }
         }
+    }
+
+    protected function removeWorkDirectory(string $directory): void
+    {
+        if (!is_dir($directory) || is_link($directory)) {
+            return;
+        }
+        $files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($files as $file) {
+            if ($file->isDir() && !$file->isLink()) {
+                @rmdir($file->getPathname());
+            } else {
+                @unlink($file->getPathname());
+            }
+        }
+        @rmdir($directory);
     }
 
     private function stageRuntime(string $work): string
@@ -603,22 +622,6 @@ abstract class Broker
                 @unlink($temporary);
             }
         }
-    }
-
-    private function removeWorkDirectory(string $directory): void
-    {
-        $files = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::CHILD_FIRST
-        );
-        foreach ($files as $file) {
-            if ($file->isDir() && !$file->isLink()) {
-                @rmdir($file->getPathname());
-            } else {
-                @unlink($file->getPathname());
-            }
-        }
-        @rmdir($directory);
     }
 
     private function requireAvailablePort(int $port, bool $allowLan): void

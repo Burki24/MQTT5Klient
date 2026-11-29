@@ -19,7 +19,15 @@ Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspbe
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
 
+Die [Übernahme eines vorhandenen Windows-Dienstes](docs/adr/0006-adopt-windows-broker.md) prüft den Dienst und migriert Daten sowie Laufzeit in den verwalteten Windows-Instanzordner. Die anschließende Wartung verwendet denselben Ablauf wie eine Neuinstallation.
+
 `php tests/run.php --symbox` prüft auf ARM64-Linux dieselben Abläufe über die Plattformkennung `SymBox`.
+
+### Übernahme eines vorhandenen Windows-Brokers
+
+Im isolierten Windows Server Core mit Symcon 9.0 wurde ein laufender Mosquitto-2.1.2-Dienst auf seinem bisherigen Port übernommen. Die vorhandene Passwort-Hashdatei wurde bytegleich kopiert. Die Originalkonfiguration blieb unverändert und der ursprüngliche Dienst war nach dem Wechsel deaktiviert. In einem Negativtest stellte die Übernahme bei einem belegten Port die ursprüngliche Startart und den gestoppten Betriebszustand wieder her.
+
+Das Modul aktualisierte den übernommenen Broker anschließend auf 2.1.4. Anmeldung und Retain-Nachricht funktionierten weiter. Ein erhöhtes Administratorkonto erstellte das vollständige Symcon-ZIP. Nach dem Entpacken in einen leeren Datenordner waren `settings.json`, die Passwort-Hashdatei, die MQTT-Datenbank und die Übernahmedaten bytegleich. Der Broker startete automatisch und lieferte die Retain-Nachricht sowie eine zwischengespeicherte QoS-1-Nachricht einer persistenten Sitzung aus.
 
 ### MQTT‑5-Klient und Broker-Bridges
 
