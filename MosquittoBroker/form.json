@@ -1,6 +1,11 @@
 {
     "elements": [
         {
+            "type": "Label",
+            "name": "ActiveConnection",
+            "caption": "No active MQTT connection."
+        },
+        {
             "type": "NumberSpinner",
             "name": "Port",
             "caption": "MQTT port",
@@ -16,19 +21,31 @@
             "type": "CheckBox",
             "name": "AutoStart",
             "caption": "Start Mosquitto when Symcon starts"
-        }
-    ],
-    "actions": [
+        },
+        {
+            "type": "Button",
+            "name": "CheckPortButton",
+            "caption": "Check MQTT port",
+            "onClick": "IPS_RequestAction($id, 'CheckPort', ['port' => $Port, 'allowLan' => $AllowLan]);"
+        },
         {
             "type": "Label",
-            "name": "OperationMessage",
+            "name": "PortMessage",
             "caption": ""
         },
         {
             "type": "Button",
-            "caption": "Install Mosquitto",
-            "onClick": "IPS_RequestAction($id, 'Install', 0);"
+            "name": "InstallAndStartButton",
+            "caption": "Install and start Mosquitto",
+            "onClick": "IPS_RequestAction($id, 'InstallAndStart', ['port' => $Port, 'allowLan' => $AllowLan]);"
         },
+        {
+            "type": "Label",
+            "name": "OperationMessage",
+            "caption": ""
+        }
+    ],
+    "actions": [
         {
             "type": "PopupButton",
             "caption": "Set MQTT credentials",

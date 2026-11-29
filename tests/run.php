@@ -98,6 +98,8 @@ IPS\ModuleLoader::loadSingleModule($modulePath, $library['id']);
 
 class MosquittoBrokerWithTestPlatform extends MosquittoBroker
 {
+    public array $formUpdates = [];
+
     public function linuxTarget(): array
     {
         $machine = strtolower(php_uname('m'));
@@ -112,6 +114,12 @@ class MosquittoBrokerWithTestPlatform extends MosquittoBroker
     {
         return time();
     }
+
+    protected function UpdateFormField(string $Field, string $Parameter, mixed $Value): bool
+    {
+        $this->formUpdates[$Field][$Parameter] = $Value;
+        return parent::UpdateFormField($Field, $Parameter, $Value);
+    }
 }
 
 // SymconStubs derives the kernel data path from PHP's process-specific sys_temp_dir.
@@ -121,6 +129,14 @@ $definition['Class'] = MosquittoBrokerWithTestPlatform::class;
 IPS\InstanceManager::createInstance($instance, $definition);
 $interface = IPS\InstanceManager::getInstanceInterface($instance);
 check($interface instanceof IPSModuleStrict, 'The broker is not a Strict module.');
+$formFields = static fn (): array => array_column(
+    json_decode($interface->GetConfigurationForm(), true, 512, JSON_THROW_ON_ERROR)['elements'],
+    null,
+    'name'
+);
+$initialForm = $formFields();
+check($initialForm['ActiveConnection']['caption'] === 'No active MQTT connection.', 'A fresh instance must show that it has no active connection.');
+check(isset($initialForm['Port'], $initialForm['AllowLan'], $initialForm['CheckPortButton'], $initialForm['InstallAndStartButton']), 'The port settings and their buttons must share one Symcon form scope.');
 check(IPS_GetProperty($instance, 'Port') === 1883, 'The default MQTT port is incorrect.');
 check(!IPS_GetProperty($instance, 'AllowLan') && !IPS_GetProperty($instance, 'AutoStart'), 'LAN access or autostart is enabled by default.');
 
@@ -141,21 +157,53 @@ check(!file_exists($runtimeDirectory), 'The test requires a fresh, isolated brok
 $broker = $architecture === '' ? new WindowsBroker($runtimeDirectory) : new LinuxBroker($runtimeDirectory, $architecture);
 try {
     check(statusIs($instance, 202), 'A new instance must report that Mosquitto is missing.');
+    check($initialForm['InstallAndStartButton']['visible'], 'A new instance must offer the combined install and start action.');
     if ($architecture !== '') {
         mkdir($runtimeDirectory . '/runtime', 0700, true);
         file_put_contents($runtimeDirectory . '/runtime/version', Broker::VERSION);
         check(!$broker->isInstalled(), 'A Windows runtime marker satisfied the Linux installation check.');
     }
-    IPS_RequestAction($instance, 'Install', 0);
-    check(statusIs($instance, 203), 'The install button must queue the installation.');
+    [$occupied, $occupiedPort] = availablePort();
+    $occupiedSettings = ['port' => $occupiedPort, 'allowLan' => false];
+    IPS_RequestAction($instance, 'CheckPort', $occupiedSettings);
+    $portMessage = $interface->formUpdates['PortMessage']['caption'];
+    check(preg_match('/^MQTT port ' . $occupiedPort . ' is unavailable\. Try port (\d+)\.$/', $portMessage, $suggestion) === 1, 'Checking a busy port must return a concrete suggestion.');
+    check($occupiedPort !== (int) $suggestion[1] && IPS_GetProperty($instance, 'Port') === 1883 && statusIs($instance, 202), 'The port check must preserve the saved settings and instance status.');
+    $available = stream_socket_server('tcp://127.0.0.1:' . $suggestion[1]);
+    check(is_resource($available), 'The suggested port could not be bound.');
+    fclose($available);
+
+    IPS_RequestAction($instance, 'InstallAndStart', $occupiedSettings);
+    check(statusIs($instance, 202) && str_contains($interface->formUpdates['OperationMessage']['caption'], 'Save the changed MQTT settings'), 'The combined action must ask the user to save edited settings before starting.');
+    IPS_SetProperty($instance, 'Port', $occupiedPort);
+    IPS_ApplyChanges($instance);
+    ob_start();
+    IPS_RequestAction($instance, 'InstallAndStart', $occupiedSettings);
+    $operation = ob_get_clean();
+    check(statusIs($instance, 206) && str_contains($operation, 'Try port ') && !$broker->isInstalled(), 'A busy port must prevent installation and offer an alternative.');
+    fclose($occupied);
+
+    IPS_SetProperty($instance, 'Port', (int) $suggestion[1]);
+    IPS_ApplyChanges($instance);
+    $settings = ['port' => (int) $suggestion[1], 'allowLan' => false];
+    IPS_RequestAction($instance, 'CheckPort', $settings);
+    check($interface->formUpdates['PortMessage']['caption'] === "MQTT port {$settings['port']} is available.", 'The port check rejected the free port.');
+    IPS_RequestAction($instance, 'InstallAndStart', $settings);
+    check(statusIs($instance, 203), 'The combined action must queue the installation.');
     IPS_RequestAction($instance, 'RunInstall', 0);
-    check($broker->isInstalled() && statusIs($instance, IS_INACTIVE), 'The official broker package was not installed correctly.');
+    $port = $settings['port'];
+    check($broker->isInstalled() && statusIs($instance, IS_ACTIVE), 'The installation timer must install and start the broker.');
+    check($interface->formUpdates['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port", 'The open form must display the active listener after installation.');
+    $runningForm = $formFields();
+    check($runningForm['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port" && !$runningForm['InstallAndStartButton']['visible'], 'The reopened form must display the active listener and hide the completed installation action.');
+    IPS_RequestAction($instance, 'CheckPort', $settings);
+    check($interface->formUpdates['PortMessage']['caption'] === "MQTT port $port is in use by this broker.", 'The broker must recognize its own listener when checking a port.');
     if ($architecture !== '') {
         check(is_file($runtimeDirectory . '/runtime-' . $architecture . '/usr/sbin/mosquitto'), 'The Linux package used the wrong runtime directory.');
         check(file_get_contents($runtimeDirectory . '/runtime/version') === Broker::VERSION, 'Installing on Linux changed the Windows runtime marker.');
     }
     IPS_RequestAction($instance, 'Install', 0);
-    check(statusIs($instance, IS_INACTIVE), 'An already installed broker must stay installed.');
+    check(statusIs($instance, IS_ACTIVE), 'An already installed broker must stay active.');
 
     IPS_SetProperty($instance, 'AllowLan', true);
     IPS_ApplyChanges($instance);
@@ -166,8 +214,6 @@ try {
         IPS_ApplyChanges($instance);
         check(statusIs($instance, 204), 'The Linux broker must reject reserved ports.');
     }
-    [$reservation, $port] = availablePort();
-    fclose($reservation);
     IPS_SetProperty($instance, 'Port', $port);
     IPS_ApplyChanges($instance);
     IPS_RequestAction($instance, 'Start', 0);
@@ -192,14 +238,18 @@ try {
     IPS_SetProperty($instance, 'Port', $occupiedPort);
     IPS_ApplyChanges($instance);
     check(statusIs($instance, 205), 'A saved port change must be indicated while the current broker is running.');
+    check($formFields()['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port", 'The form must keep displaying the running port while a saved change is pending.');
     ob_start();
     IPS_RequestAction($instance, 'Start', 0);
     $operation = ob_get_clean();
-    check(statusIs($instance, 206) && $operation !== '', 'A busy port must produce an actionable failure.');
-    fclose($occupied);
+    check(statusIs($instance, 206) && str_contains($operation, 'Try port '), 'A busy port must produce an actionable failure.');
+    check($interface->formUpdates['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port", 'A rejected port change must keep displaying the running listener.');
     fclose(mqttConnect($port, 5));
-    IPS_SetProperty($instance, 'Port', $port);
-    IPS_ApplyChanges($instance);
+    fclose($occupied);
+    IPS_RequestAction($instance, 'Start', 0);
+    $port = $occupiedPort;
+    check(statusIs($instance, IS_ACTIVE) && $interface->formUpdates['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port", 'A successful port change must update the displayed listener.');
+    fclose(mqttConnect($port, 5));
 
     $password = 'Local-test-' . bin2hex(random_bytes(12));
     IPS_RequestAction($instance, 'SaveCredentials', ['username' => 'mqtt-test', 'password' => $password]);
@@ -221,6 +271,7 @@ try {
 
     IPS_RequestAction($instance, 'Stop', 0);
     check(statusIs($instance, IS_INACTIVE) && !$broker->isRunning(), 'The Stop action did not shut down the broker.');
+    check($formFields()['ActiveConnection']['caption'] === 'No active MQTT connection.', 'A stopped instance must no longer display an active connection.');
     if ($architecture !== '') {
         file_put_contents($runtimeDirectory . '/broker.pid', (string) getmypid());
         check(!$broker->isRunning(), 'The broker mistook a recycled PID for its running process.');

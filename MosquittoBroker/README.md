@@ -4,10 +4,10 @@ Die Instanz installiert und verwaltet einen lokalen Eclipse-Mosquitto-Broker fü
 
 ## Einrichtung
 
-1. Klicke auf **Mosquitto installieren** und warte, bis der Status meldet, dass Mosquitto installiert ist.
-2. Wähle den MQTT-Port und übernimm die Änderungen. Voreingestellt ist Port 1883 auf `127.0.0.1`. Falls der eingebaute MQTT-Server diesen Port bereits belegt, verwende beispielsweise 1884.
-3. Lege für Geräte im lokalen Netzwerk zuerst unter **MQTT-Zugangsdaten festlegen** einen Benutzer an. Aktiviere anschließend **Verbindungen aus dem lokalen Netzwerk zulassen** und übernimm die Änderung.
-4. Klicke auf **Starten / Konfiguration anwenden**. Der eingebaute Symcon-MQTT-Client kann sich über `127.0.0.1` und den gewählten Port verbinden.
+1. Klicke auf **Mosquitto installieren und starten**. Mit den Voreinstellungen startet der Broker auf `127.0.0.1:1883`.
+2. Falls der Port belegt ist, zeigt die Instanz einen verfügbaren Port an. Trage ihn ein, übernimm die Änderung und starte die Installation erneut. Mit **MQTT-Port prüfen** kannst du den eingetragenen Port vorab prüfen.
+3. Lege für Geräte im lokalen Netzwerk unter **MQTT-Zugangsdaten festlegen** einen Benutzer an. Aktiviere anschließend **Verbindungen aus dem lokalen Netzwerk zulassen**, übernimm die Änderung und klicke auf **Starten / Konfiguration anwenden**.
+4. Unter **Aktive MQTT-Anschlussdaten** findest du die Adresse und den Port, die der laufende Broker verwendet. Gespeicherte Änderungen erscheinen dort nach erfolgreichem Anwenden.
 
 ## Betrieb
 

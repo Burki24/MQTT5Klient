@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Burki24\MosquittoBroker\Broker;
 use Burki24\MosquittoBroker\LinuxBroker;
+use Burki24\MosquittoBroker\PortUnavailableException;
 use Burki24\MosquittoBroker\WindowsBroker;
 
 require_once __DIR__ . '/LinuxBroker.php';
@@ -24,6 +25,7 @@ class MosquittoBroker extends IPSModuleStrict
         $this->RegisterPropertyInteger('Port', 1883);
         $this->RegisterPropertyBoolean('AllowLan', false);
         $this->RegisterPropertyBoolean('AutoStart', false);
+        $this->RegisterAttributeBoolean('StartAfterInstall', false);
         $this->RegisterTimer('Install', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'RunInstall\', 0);');
         $this->RegisterTimer('CheckBroker', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'CheckBroker\', 0);');
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
@@ -36,6 +38,24 @@ class MosquittoBroker extends IPSModuleStrict
         if (IPS_GetKernelRunlevel() === KR_READY) {
             $this->RequestAction('CheckBroker', 0);
         }
+    }
+
+    public function GetConfigurationForm(): string
+    {
+        $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true, 512, JSON_THROW_ON_ERROR);
+        $broker = $this->broker();
+        foreach ($form['elements'] as &$field) {
+            switch ($field['name'] ?? '') {
+                case 'ActiveConnection':
+                    $field['caption'] = $this->activeConnectionCaption($broker);
+                    break;
+                case 'InstallAndStartButton':
+                    $field['visible'] = $broker !== null && !$broker->isInstalled();
+                    break;
+            }
+        }
+        unset($field);
+        return json_encode($form, JSON_THROW_ON_ERROR);
     }
 
     public function MessageSink(int $TimeStamp, int $SenderID, int $Message, array $Data): void
@@ -78,10 +98,31 @@ class MosquittoBroker extends IPSModuleStrict
         try {
             switch ($Ident) {
                 case 'Install':
+                case 'InstallAndStart':
+                    if ($this->GetTimerInterval('Install') > 0) {
+                        return;
+                    }
+                    $start = $Ident === 'InstallAndStart';
+                    if ($start && $Value !== 0 && (
+                        !is_array($Value)
+                        || ($Value['port'] ?? null) !== $this->ReadPropertyInteger('Port')
+                        || ($Value['allowLan'] ?? null) !== $this->ReadPropertyBoolean('AllowLan')
+                    )) {
+                        $this->UpdateFormField('OperationMessage', 'caption', $this->Translate('Save the changed MQTT settings before installing and starting.'));
+                        return;
+                    }
                     if (!$broker->isInstalled()) {
+                        if ($start) {
+                            $broker->checkPort($this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
+                        }
+                        $this->WriteAttributeBoolean('StartAfterInstall', $start);
+                        $this->UpdateFormField('OperationMessage', 'caption', '');
                         $this->SetStatus(self::INSTALLING);
                         $this->SetTimerInterval('Install', 100);
                         return;
+                    }
+                    if ($start) {
+                        $broker->start($this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
                     }
                     break;
 
@@ -90,8 +131,24 @@ class MosquittoBroker extends IPSModuleStrict
                         return;
                     }
                     $this->SetTimerInterval('Install', 0);
+                    $start = $this->ReadAttributeBoolean('StartAfterInstall');
+                    $this->WriteAttributeBoolean('StartAfterInstall', false);
                     $broker->install();
+                    if ($start) {
+                        $broker->start($this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
+                    }
                     break;
+
+                case 'CheckPort':
+                    $port = is_array($Value) ? ($Value['port'] ?? null) : null;
+                    $allowLan = is_array($Value) ? ($Value['allowLan'] ?? null) : null;
+                    if (!is_int($port) || !is_bool($allowLan)) {
+                        throw new RuntimeException('Enter a valid MQTT port.');
+                    }
+                    $owned = $broker->checkPort($port, $allowLan);
+                    $message = $owned ? 'MQTT port %d is in use by this broker.' : 'MQTT port %d is available.';
+                    $this->UpdateFormField('PortMessage', 'caption', sprintf($this->Translate($message), $port));
+                    return;
 
                 case 'SaveCredentials':
                     if (!is_array($Value)) {
@@ -111,6 +168,10 @@ class MosquittoBroker extends IPSModuleStrict
                     break;
 
                 case 'Stop':
+                    if ($this->GetTimerInterval('Install') > 0) {
+                        $this->WriteAttributeBoolean('StartAfterInstall', false);
+                        return;
+                    }
                     $broker->stop();
                     break;
 
@@ -125,8 +186,14 @@ class MosquittoBroker extends IPSModuleStrict
             }
             $this->updateStatus($broker);
         } catch (Throwable $error) {
+            $message = $this->operationMessage($error);
+            if ($Ident === 'CheckPort') {
+                $this->UpdateFormField('PortMessage', 'caption', $message);
+                return;
+            }
             $this->SetStatus(self::OPERATION_FAILED);
-            $message = $this->Translate($error instanceof RuntimeException ? $error->getMessage() : 'The broker operation failed.');
+            $this->UpdateFormField('ActiveConnection', 'caption', $this->activeConnectionCaption($broker));
+            $this->UpdateFormField('InstallAndStartButton', 'visible', !$broker->isInstalled());
             $this->UpdateFormField('OperationMessage', 'caption', $message);
             if (in_array($Ident, ['RunInstall', 'CheckBroker'], true)) {
                 $this->LogMessage($message, KL_ERROR);
@@ -162,12 +229,15 @@ class MosquittoBroker extends IPSModuleStrict
     private function updateStatus(Broker $broker): void
     {
         $this->UpdateFormField('OperationMessage', 'caption', '');
-        if (!$broker->isInstalled()) {
+        $installed = $broker->isInstalled();
+        $running = $broker->isRunning();
+        $this->UpdateFormField('InstallAndStartButton', 'visible', !$installed);
+        $this->UpdateFormField('ActiveConnection', 'caption', $this->connectionCaption($running ? $broker->appliedListener() : null));
+        $this->SetTimerInterval('CheckBroker', $running ? 30000 : 0);
+        if (!$installed) {
             $this->SetStatus(self::NOT_INSTALLED);
             return;
         }
-        $running = $broker->isRunning();
-        $this->SetTimerInterval('CheckBroker', $running ? 30000 : 0);
         try {
             $config = $broker->configuration($this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
         } catch (RuntimeException $error) {
@@ -180,6 +250,50 @@ class MosquittoBroker extends IPSModuleStrict
             return;
         }
         $this->SetStatus($running ? IS_ACTIVE : IS_INACTIVE);
+    }
+
+    private function activeConnectionCaption(?Broker $broker): string
+    {
+        try {
+            return $this->connectionCaption($broker !== null && $broker->isRunning() ? $broker->appliedListener() : null);
+        } catch (RuntimeException) {
+            return $this->Translate('The active MQTT connection could not be determined.');
+        }
+    }
+
+    private function connectionCaption(?array $listener): string
+    {
+        if ($listener === null) {
+            return $this->Translate('No active MQTT connection.');
+        }
+        $port = $listener['port'];
+        $endpoints = ["127.0.0.1:$port"];
+        if ($listener['address'] === '0.0.0.0') {
+            foreach (@net_get_interfaces() ?: [] as $interface) {
+                if (!($interface['up'] ?? false)) {
+                    continue;
+                }
+                foreach ($interface['unicast'] ?? [] as $address) {
+                    $ip = $address['address'] ?? '';
+                    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false
+                        && !str_starts_with($ip, '127.') && $ip !== '0.0.0.0') {
+                        $endpoints[] = "$ip:$port";
+                    }
+                }
+            }
+            if (count($endpoints) === 1) {
+                return sprintf($this->Translate('Active MQTT connection: %s. For LAN clients, use the Symcon server IP address and port %d.'), $endpoints[0], $port);
+            }
+        }
+        return sprintf($this->Translate('Active MQTT connections: %s'), implode(', ', array_unique($endpoints)));
+    }
+
+    private function operationMessage(Throwable $error): string
+    {
+        if ($error instanceof PortUnavailableException && $error->suggestedPort !== null) {
+            return sprintf($this->Translate('MQTT port %d is unavailable. Try port %d.'), $error->port, $error->suggestedPort);
+        }
+        return $this->Translate($error instanceof RuntimeException ? $error->getMessage() : 'The broker operation failed.');
     }
 
     private function stopForShutdown(): void

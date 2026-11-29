@@ -148,6 +148,21 @@ abstract class Broker
         return $config === false ? null : $config;
     }
 
+    public function appliedListener(): ?array
+    {
+        return $this->configurationListener($this->appliedConfiguration());
+    }
+
+    public function checkPort(int $port, bool $allowLan): bool
+    {
+        $this->validatePort($port);
+        if ($port === ($this->appliedListener()['port'] ?? null) && $this->isRunning()) {
+            return true;
+        }
+        $this->requireAvailablePort($port, $allowLan);
+        return false;
+    }
+
     public function start(int $port, bool $allowLan): void
     {
         if (!$this->isInstalled()) {
@@ -159,14 +174,9 @@ abstract class Broker
         if ($running && $config === $previous) {
             return;
         }
-        $previousPort = $this->configurationPort($previous);
+        $previousPort = $this->configurationListener($previous)['port'] ?? null;
         if (!$running || $port !== $previousPort) {
-            $address = $allowLan ? '0.0.0.0' : '127.0.0.1';
-            $probe = @stream_socket_server("tcp://$address:$port");
-            if ($probe === false) {
-                throw new RuntimeException('The configured MQTT port could not be opened. Check whether it is already in use.');
-            }
-            fclose($probe);
+            $this->requireAvailablePort($port, $allowLan);
         }
 
         if ($running) {
@@ -224,20 +234,36 @@ abstract class Broker
     {
     }
 
+    protected function firstAvailablePort(string $address, array $ports): ?int
+    {
+        foreach ($ports as $port) {
+            $socket = @stream_socket_server("tcp://$address:$port");
+            if ($socket !== false) {
+                $endpoint = stream_socket_get_name($socket, false);
+                fclose($socket);
+                if ($endpoint !== false) {
+                    return (int) substr(strrchr($endpoint, ':'), 1);
+                }
+            }
+        }
+        return null;
+    }
+
     protected function run(
         array $command,
         int $timeout,
         bool $capture = false,
         #[\SensitiveParameter]
         string $input = '',
-        string $error = 'A broker tool could not be executed.'
+        string $error = 'A broker tool could not be executed.',
+        ?string $workingDirectory = null
     ): string {
         $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
         $process = @proc_open($command, [
             0 => $input === '' ? ['file', $null, 'r'] : ['pipe', 'r'],
             1 => $capture ? ['pipe', 'w'] : ['file', $null, 'w'],
             2 => ['file', $null, 'w']
-        ], $pipes, $this->directory, null, ['bypass_shell' => true, 'create_no_window' => true]);
+        ], $pipes, $workingDirectory ?? $this->directory, null, ['bypass_shell' => true, 'create_no_window' => true]);
         if (!is_resource($process)) {
             throw new RuntimeException($error);
         }
@@ -334,15 +360,33 @@ abstract class Broker
         }
     }
 
-    private function configurationPort(?string $configuration): ?int
+    private function requireAvailablePort(int $port, bool $allowLan): void
     {
-        return $configuration !== null && preg_match('/^listener (\d+) /m', $configuration, $match) === 1
-            ? (int) $match[1]
-            : null;
+        $address = $allowLan ? '0.0.0.0' : '127.0.0.1';
+        $available = $this->firstAvailablePort($address, [...range($port, min($port + 10, 65535)), 0]);
+        if ($available !== $port) {
+            throw new PortUnavailableException($port, $available);
+        }
+    }
+
+    private function configurationListener(?string $configuration): ?array
+    {
+        if ($configuration === null || preg_match('/^listener (\d+) (127\.0\.0\.1|0\.0\.0\.0)\r?$/m', $configuration, $match) !== 1) {
+            return null;
+        }
+        return ['port' => (int) $match[1], 'address' => $match[2]];
     }
 
     private function directoryExists(string $path): bool
     {
         return is_dir($path) && !is_link($path);
+    }
+}
+
+final class PortUnavailableException extends RuntimeException
+{
+    public function __construct(public readonly int $port, public readonly ?int $suggestedPort)
+    {
+        parent::__construct('The configured MQTT port could not be opened. Check whether it is already in use.');
     }
 }

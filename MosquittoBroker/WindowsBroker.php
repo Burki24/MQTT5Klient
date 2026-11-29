@@ -64,6 +64,34 @@ PS, false, 'The broker could not be stopped.');
         return self::RUNTIME_FILES;
     }
 
+    protected function firstAvailablePort(string $address, array $ports): ?int
+    {
+        // PHP streams use SO_REUSEADDR, which can bind to an occupied port on Windows.
+        $candidates = implode(',', $ports);
+        $script = <<<'PS'
+foreach ($port in $ports) {
+    $probe = New-Object System.Net.Sockets.TcpListener -ArgumentList $address, $port
+    $probe.ExclusiveAddressUse = $true
+    try {
+        $probe.Start()
+        $probe.LocalEndpoint.Port
+        break
+    } catch [Net.Sockets.SocketException] {
+        continue
+    } finally {
+        $probe.Stop()
+    }
+}
+PS;
+        $result = $this->runPowerShell(
+            "\$address = [Net.IPAddress]::Parse('$address')\n\$ports = @($candidates)\n$script",
+            true,
+            'Windows could not check MQTT port availability.',
+            false
+        );
+        return $result === '' ? null : (int) $result;
+    }
+
     protected function prepareDirectory(): void
     {
         $this->powershell(<<<'PS'
@@ -142,18 +170,25 @@ PS, true, 'Mosquitto could not start with the saved configuration.');
     ): string {
         $directory = str_replace("'", "''", str_replace('/', '\\', $this->directory));
         $bootstrap = <<<'PS'
-$ErrorActionPreference = 'Stop'
-$env:PSModulePath = Join-Path $PSHOME 'Modules'
 $executable = [IO.Path]::GetFullPath((Join-Path $brokerDirectory 'runtime/mosquitto.exe'))
 $broker = @(Get-Process -Name mosquitto -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $executable })
 if ($broker.Count -gt 1) { throw 'Multiple processes use the same broker executable' }
 $broker = $broker | Select-Object -First 1
 PS;
-        $encoded = base64_encode(mb_convert_encoding("\$brokerDirectory = '$directory'\n$bootstrap\n$script", 'UTF-16LE', 'UTF-8'));
+        return $this->runPowerShell("\$brokerDirectory = '$directory'\n$bootstrap\n$script", $capture, $error);
+    }
+
+    private function runPowerShell(string $script, bool $capture, string $error, bool $useBrokerDirectory = true): string
+    {
+        $bootstrap = <<<'PS'
+$ErrorActionPreference = 'Stop'
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
+PS;
+        $encoded = base64_encode(mb_convert_encoding("$bootstrap\n$script", 'UTF-16LE', 'UTF-8'));
         $systemRoot = getenv('SystemRoot') ?: 'C:\\Windows';
         return $this->run([
             $systemRoot . '/System32/WindowsPowerShell/v1.0/powershell.exe',
             '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded
-        ], 15, $capture, '', $error);
+        ], 15, $capture, '', $error, $useBrokerDirectory ? $this->directory : $systemRoot);
     }
 }
