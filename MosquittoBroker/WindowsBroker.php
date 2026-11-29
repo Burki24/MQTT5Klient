@@ -32,6 +32,27 @@ final class WindowsBroker extends Broker
         'NOTICE.md', 'epl-v20', 'edl-v10'
     ];
 
+    private const MANAGE_ACCESS = <<<'PS'
+$identities = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544') | Select-Object -Unique
+function Set-BrokerAccess($item) {
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected broker file type' }
+    if ($item.PSIsContainer) {
+        $security = New-Object System.Security.AccessControl.DirectorySecurity
+        $inheritance = 'ContainerInherit, ObjectInherit'
+    } else {
+        $security = New-Object System.Security.AccessControl.FileSecurity
+        $inheritance = 'None'
+    }
+    $security.SetAccessRuleProtection($true, $false)
+    foreach ($identity in $identities) {
+        $sid = New-Object System.Security.Principal.SecurityIdentifier($identity)
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', $inheritance, 'None', 'Allow')
+        $security.AddAccessRule($rule)
+    }
+    $item.SetAccessControl($security)
+}
+PS;
+
     public static function isSupported(): bool
     {
         return PHP_OS_FAMILY === 'Windows'
@@ -48,15 +69,23 @@ final class WindowsBroker extends Broker
 
     public function stop(): void
     {
-        if (!is_file($this->directory . '/runtime/mosquitto.exe')) {
-            return;
-        }
-        $this->powershell(<<<'PS'
+        if (is_file($this->directory . '/runtime/mosquitto.exe')) {
+            $this->powershell(<<<'PS'
 if ($broker) {
     & (Join-Path $brokerDirectory 'runtime/mosquitto_signal.exe') -p $broker.Id shutdown
     if ($LASTEXITCODE -ne 0 -or !$broker.WaitForExit(6500)) { throw 'Shutdown failed' }
 }
 PS, false, 'The broker could not be stopped.');
+        }
+        // Mosquitto writes the database with a private ACL when it stops.
+        $this->restoreDataPermissions();
+    }
+
+    public function restoreDataPermissions(): void
+    {
+        if (is_dir($this->directory)) {
+            $this->prepareDirectory();
+        }
     }
 
     protected function runtimeFiles(): array
@@ -94,16 +123,27 @@ PS;
 
     protected function prepareDirectory(): void
     {
-        $this->powershell(<<<'PS'
-$security = New-Object System.Security.AccessControl.DirectorySecurity
-$security.SetAccessRuleProtection($true, $false)
-foreach ($identity in @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544') | Select-Object -Unique) {
-    $sid = New-Object System.Security.Principal.SecurityIdentifier($identity)
-    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
-    $security.AddAccessRule($rule)
+        $this->powershell(self::MANAGE_ACCESS . "\n" . <<<'PS'
+Set-BrokerAccess (Get-Item -LiteralPath $brokerDirectory -Force)
+foreach ($name in 'credentials', 'mosquitto.db') {
+    $path = Join-Path $brokerDirectory $name
+    if (Test-Path -LiteralPath $path) {
+        $item = Get-Item -LiteralPath $path -Force
+        if ($item.PSIsContainer) { throw 'Unexpected broker file type' }
+        Set-BrokerAccess $item
+    }
 }
-(New-Object System.IO.DirectoryInfo($brokerDirectory)).SetAccessControl($security)
-PS);
+PS, false, 'Windows could not set broker file permissions.');
+    }
+
+    protected function protectCredentials(string $path): void
+    {
+        $name = str_replace("'", "''", basename($path));
+        $this->powershell(
+            self::MANAGE_ACCESS . "\nSet-BrokerAccess (Get-Item -LiteralPath (Join-Path \$brokerDirectory '$name') -Force)",
+            false,
+            'The MQTT credentials could not be saved.'
+        );
     }
 
     protected function extractRuntime(string $work, string $runtime): void

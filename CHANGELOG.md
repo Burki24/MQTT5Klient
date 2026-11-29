@@ -13,5 +13,6 @@
 
 ## Fixes
 
+- Unter Windows kann ein erhöhtes Administratorkonto das Vollbackup mit MQTT-Zugangsdaten und Datenbank erstellen. Beim Symcon-Start stellt das Modul den NTFS-Schutz der wiederhergestellten Dateien wieder her.
 - Portprüfung, Installation mit Start, Speichern von MQTT-Zugangsdaten und der MQTT-Verbindungstest lassen sich unter Symcon 9.0 über das Formular ausführen.
 - Unter Linux korrigiert Mosquitto beim Start die Dateirechte für Zugangsdaten und MQTT-Daten nach dem Einspielen eines Symcon-Vollbackups.

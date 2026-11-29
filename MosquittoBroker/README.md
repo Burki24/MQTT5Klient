@@ -35,6 +35,8 @@ Verwende ein vollständiges Symcon-Backup für die Wiederherstellung auf derselb
 
 Stoppe Mosquitto vor dem Backup über **Stoppen**, damit der Broker seine Datenbank auf den aktuellen Stand schreibt. Erstelle und spiele das Vollbackup nach der Anleitung für dein System ein. Bei aktiviertem Autostart startet der wiederhergestellte Broker mit Symcon. [Backup erstellen](https://www.symcon.de/de/service/dokumentation/datensicherung/backup-erstellen/) · [Backup einspielen](https://www.symcon.de/de/service/dokumentation/datensicherung/backup-einspielen/)
 
+Erstelle das ZIP unter Windows mit erhöhten Administratorrechten. Beim Symcon-Start setzt das Modul den NTFS-Schutz des Broker-Ordners, der Passwort-Hashdatei und der MQTT-Datenbank wieder. Das gilt auch bei ausgeschaltetem Broker-Autostart.
+
 ## Lizenz
 
 Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LICENSE).

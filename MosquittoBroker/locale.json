@@ -88,6 +88,7 @@
             "Mosquitto did not return a process ID.": "Mosquitto hat keine Prozess-ID zurückgegeben.",
             "Mosquitto did not open its MQTT listener.": "Mosquitto hat seinen MQTT-Port nicht geöffnet.",
             "Windows could not manage the broker process.": "Windows konnte den Broker-Prozess nicht verwalten.",
+            "Windows could not set broker file permissions.": "Windows konnte die Zugriffsrechte für die Broker-Dateien nicht setzen.",
             "Windows could not check MQTT port availability.": "Windows konnte die Verfügbarkeit des MQTT-Ports nicht prüfen.",
             "A broker tool could not be executed.": "Ein Broker-Hilfsprogramm konnte nicht ausgeführt werden.",
             "The download directory is not writable.": "Das Download-Verzeichnis ist nicht beschreibbar.",

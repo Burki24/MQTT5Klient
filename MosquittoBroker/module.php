@@ -251,6 +251,9 @@ class MosquittoBroker extends IPSModuleStrict
                     break;
 
                 case 'StartOnBoot':
+                    if ($broker instanceof WindowsBroker) {
+                        $broker->restoreDataPermissions();
+                    }
                     if ($this->ReadPropertyBoolean('AutoStart') && $broker->isInstalled()) {
                         $broker->start($this->ReadPropertyInteger('Port'), $this->ReadPropertyBoolean('AllowLan'));
                     }
