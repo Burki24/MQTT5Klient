@@ -21,6 +21,7 @@
 
 ## Fixes
 
+- Der MQTT‑5-Klient verbindet sich nach einem Abbruch über seinen eigenen TCP/TLS-Transport und abonniert seine Topics erneut. **Achtung** Bei bestehenden Instanzen müssen Host, Port und TLS-Optionen einmalig aus dem bisherigen Client Socket übertragen werden.
 - Der MQTT‑5-Klient zeigt Fehler beim Senden und beim Verarbeiten von Broker-Paketen auf Deutsch an.
 - Unter Windows kann ein erhöhtes Administratorkonto das Vollbackup mit MQTT-Zugangsdaten und Datenbank erstellen. Beim Symcon-Start stellt das Modul den NTFS-Schutz der wiederhergestellten Dateien wieder her.
 - Portprüfung, Installation mit Start, Speichern von MQTT-Zugangsdaten und der MQTT-Verbindungstest lassen sich unter Symcon 9.0 über das Formular ausführen.

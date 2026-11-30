@@ -1,13 +1,19 @@
 # MQTT 5 Client
 
-Der MQTT‑5-Klient sendet und empfängt Nachrichten direkt in Symcon. Die Instanz benötigt Symcon ab 9.0 und pro Verbindung einen eigenen **Client Socket**. Der Client Socket übernimmt TCP und bei Bedarf TLS. Die MQTT‑5-Sitzung führt das Modul.
+Der MQTT‑5-Klient sendet und empfängt Nachrichten direkt in Symcon ab 9.0. Die Instanz verwaltet ihre TCP- oder TLS-Verbindung selbst.
 
 ## Einrichtung
 
-1. Lege eine Instanz **MQTT 5 Client** an. Öffne den zugeordneten **Client Socket** und trage Host und Port des Brokers ein. Für einen lokalen Mosquitto-Broker sind das standardmäßig `127.0.0.1` und `1883`. Aktiviere TLS im Client Socket, wenn der Zielbroker es verwendet. Öffne den Socket und übernimm die Einstellungen.
+1. Lege eine Instanz **MQTT 5 Client** an und trage Host und Port des Brokers dort ein. Für einen lokalen Mosquitto-Broker sind das normalerweise `127.0.0.1` und `1883`. Aktiviere TLS, wenn der Zielbroker es verwendet. Lass die Zertifikats- und Hostnamenprüfung aktiv. Für eine eigene Zertifizierungsstelle oder ein Klient-Zertifikat kannst du absolute Pfade zu lokal lesbaren PEM-Dateien eintragen.
 2. Trage im MQTT‑5-Klienten bei Bedarf die Zugangsdaten ein. Wenn die Client-ID leer bleibt, erzeugt die Instanz eine eigene.
 3. Füge unter **Abonnements** je Topic-Filter eine Zeile hinzu und wähle QoS 0, 1 oder 2. **Eigene Nachrichten ausblenden** aktiviert die MQTT‑5-Option *No Local* für dieses Abonnement.
-4. Aktiviere den Klienten und übernimm die Änderungen. Die Variable **Verbindung** zeigt den Sitzungsstatus. Nach einer Unterbrechung verbindet sich der Klient erneut und abonniert die Filter wieder.
+4. Aktiviere den Klienten und übernimm die Änderungen. Bis die MQTT-Sitzung steht, zeigt die Instanz den Status **Inaktiv**. Die Variable **Verbindung** zeigt den Sitzungsstatus und Fehlermeldungen. Nach einer Unterbrechung verbindet sich der Klient erneut und abonniert die Filter wieder. Jede aktivierte Instanz nutzt dafür einen Symcon-Skriptthread.
+
+### Bestehende Instanzen umstellen
+
+Übertrage Host, Port und TLS-Optionen einmalig aus dem bisherigen **Client Socket** in die Klienteninstanz. Für eigene Zertifikate und Schlüssel werden lokale PEM-Dateien verwendet. Wenn der bisherige Client Socket ausschließlich für diesen Klienten angelegt wurde, kannst du ihn anschließend manuell deaktivieren. MQTT-Zugangsdaten und Abonnements stehen weiterhin in der Klienteninstanz.
+
+TLS-Dateipfade liegen in den Instanzeinstellungen. Lege die referenzierten Dateien im Symcon-Datenordner ab, wenn sie im Symcon-Vollbackup enthalten sein sollen.
 
 ## Nachrichten senden und auswerten
 

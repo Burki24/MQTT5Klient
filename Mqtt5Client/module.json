@@ -5,14 +5,10 @@
     "vendor": "Burkhard Kneiseler",
     "aliases": [],
     "url": "https://mosquitto.org/",
-    "parentRequirements": [
-        "{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}"
-    ],
+    "parentRequirements": [],
     "childRequirements": [
         "{8EF6815F-42F3-4259-8D45-85C1DCDB028E}"
     ],
-    "implemented": [
-        "{018EF6B5-AB94-40C6-AA53-46943E824ACF}"
-    ],
+    "implemented": [],
     "prefix": "MOSQ5"
 }

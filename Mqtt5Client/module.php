@@ -4,18 +4,15 @@ declare(strict_types=1);
 
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\Session;
+use Burki24\MosquittoBroker\Mqtt5\Transport;
 
 require_once __DIR__ . '/Packet.php';
 require_once __DIR__ . '/Session.php';
+require_once __DIR__ . '/Transport.php';
 
 class MQTT5Client extends IPSModuleStrict
 {
-    private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
-    private const SOCKET_TX = '{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}';
     private const MESSAGE_RX = '{8EF6815F-42F3-4259-8D45-85C1DCDB028E}';
-    private const WAITING = 201;
-    private const REJECTED = 202;
-    private const INVALID_CONFIGURATION = 203;
     private const KEEP_ALIVE = 30;
     private const TIMEOUT = 10;
     private const RECONNECT_DELAY = 5;
@@ -24,6 +21,15 @@ class MQTT5Client extends IPSModuleStrict
     {
         parent::Create();
         $this->RegisterPropertyBoolean('Enabled', false);
+        $this->RegisterPropertyString('Host', '');
+        $this->RegisterPropertyInteger('Port', 1883);
+        $this->RegisterPropertyBoolean('UseTLS', false);
+        $this->RegisterPropertyBoolean('VerifyPeer', true);
+        $this->RegisterPropertyBoolean('VerifyHost', true);
+        $this->RegisterPropertyString('CAFile', '');
+        $this->RegisterPropertyString('CertificateFile', '');
+        $this->RegisterPropertyString('KeyFile', '');
+        $this->RegisterPropertyString('KeyPassword', '');
         $this->RegisterPropertyString('ClientID', '');
         $this->RegisterPropertyString('Username', '');
         $this->RegisterPropertyString('Password', '');
@@ -34,19 +40,12 @@ class MQTT5Client extends IPSModuleStrict
         $this->RegisterVariableString('PublicationResult', $this->Translate('Publish confirmation'), '', 3);
         $this->RegisterTimer('MqttTick', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'MqttTick\', 0);');
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
-        $this->RegisterMessage($this->InstanceID, FM_CONNECT);
-        $this->RegisterMessage($this->InstanceID, FM_DISCONNECT);
     }
 
-    public function GetCompatibleParents(): string
+    public function Destroy(): void
     {
-        return json_encode([
-            'type'    => 'require',
-            'modules' => [[
-                'moduleID' => self::CLIENT_SOCKET,
-                'initial'  => ['Host' => '127.0.0.1', 'Port' => 1883]
-            ]]
-        ], JSON_THROW_ON_ERROR);
+        $this->SetBuffer('TransportRevision', '');
+        parent::Destroy();
     }
 
     public function ApplyChanges(): void
@@ -57,30 +56,25 @@ class MQTT5Client extends IPSModuleStrict
         }
         $this->locked(function (): void
         {
-            $state = $this->session();
-            $this->selectParent();
+            $this->SetBuffer('TransportRevision', '');
             $this->SetTimerInterval('MqttTick', 0);
             $this->SetValue('SubscriptionsResult', '');
             $this->SetValue('PublicationResult', '');
             $this->reset();
             if (!$this->ReadPropertyBoolean('Enabled')) {
-                if ($state->state['phase'] === 'online' && $this->HasActiveParent()) {
-                    $this->send(Packet::frame(0xe0));
-                }
                 $this->report('The MQTT 5 client is disabled.', IS_INACTIVE);
                 return;
             }
             try {
+                $this->endpoint();
                 $this->connectPacket();
                 $this->session()->subscribe($this->subscriptions());
             } catch (RuntimeException $error) {
-                $this->report($error->getMessage(), self::INVALID_CONFIGURATION);
+                $this->report($error->getMessage(), IS_INACTIVE);
                 return;
             }
-            if (in_array($state->state['phase'], ['online', 'connecting', 'reset'], true)) {
-                $this->reset('reset');
-            }
-            $this->report('Waiting for the MQTT 5 connection.', self::WAITING);
+            $this->SetBuffer('TransportRevision', bin2hex(random_bytes(16)));
+            $this->report('Waiting for the MQTT 5 connection.', IS_INACTIVE);
             $this->SetTimerInterval('MqttTick', 1000);
         });
     }
@@ -90,32 +84,17 @@ class MQTT5Client extends IPSModuleStrict
         parent::MessageSink($TimeStamp, $SenderID, $Message, $Data);
         if ($Message === IPS_KERNELSTARTED) {
             $this->ApplyChanges();
-        } elseif ($Message === FM_CONNECT || $Message === FM_DISCONNECT || ($Message === IM_CHANGESTATUS && ($Data[0] ?? 0) !== IS_ACTIVE)) {
-            $this->locked(function () use ($Message): void
-            {
-                if ($Message !== IM_CHANGESTATUS) {
-                    $this->selectParent();
-                }
-                $state = $this->session()->state;
-                $this->reset('offline', $state['retry']);
-                if ($this->GetTimerInterval('MqttTick') > 0 && $state['phase'] === 'online') {
-                    $this->report('The TCP connection to the MQTT broker was closed.', self::WAITING);
-                }
-            });
         }
     }
 
     public function RequestAction(string $Ident, #[SensitiveParameter] mixed $Value): void
     {
-        if ($Ident === 'MqttTick' && $this->GetTimerInterval('MqttTick') > 0) {
-            $reopen = $this->locked(fn (): ?int => $this->tick());
-            if ($reopen !== null) {
-                try {
-                    $this->reopenSocket($reopen);
-                } catch (RuntimeException $error) {
-                    $this->locked(fn () => $this->failed($error));
-                }
-            }
+        if ($Ident === 'MqttTick') {
+            $this->locked(fn () => $this->scheduleTransport());
+            return;
+        }
+        if ($Ident === 'RunTransport' && is_string($Value)) {
+            $this->runTransport($Value);
             return;
         }
         if ($Ident === 'Publish') {
@@ -132,7 +111,7 @@ class MQTT5Client extends IPSModuleStrict
         return $this->locked(function () use ($Topic, $Payload, $QoS, $Retain, $Properties): int
         {
             $session = $this->session();
-            if ($session->state['phase'] !== 'online' || !$this->HasActiveParent()) {
+            if ($session->state['phase'] !== 'online') {
                 throw new RuntimeException($this->Translate('Connect the MQTT 5 client before publishing.'));
             }
             $properties = json_decode($Properties, true);
@@ -154,21 +133,16 @@ class MQTT5Client extends IPSModuleStrict
         });
     }
 
-    public function ReceiveData(string $JSONString): string
+    private function receive(#[SensitiveParameter] string $bytes, string $revision): void
     {
-        $data = json_decode($JSONString, true);
-        $hex = $data['Buffer'] ?? null;
-        if (!is_string($hex) || strlen($hex) % 2 !== 0 || !ctype_xdigit($hex)) {
-            return '';
-        }
-        $messages = $this->locked(function () use ($hex): array
+        $messages = $this->locked(function () use ($bytes, $revision): array
         {
             $session = $this->session();
-            if (!in_array($session->state['phase'], ['connecting', 'online'], true) || $this->GetTimerInterval('MqttTick') === 0) {
+            if (!$this->transportActive($revision) || !in_array($session->state['phase'], ['connecting', 'online'], true)) {
                 return [];
             }
             $messages = [];
-            $buffer = hex2bin($this->GetBuffer('Partial') . $hex);
+            $buffer = hex2bin($this->GetBuffer('Partial')) . $bytes;
             try {
                 while (($frame = Packet::takeFrame($buffer)) !== null) {
                     $event = $session->receive(...$frame);
@@ -200,39 +174,15 @@ class MQTT5Client extends IPSModuleStrict
         foreach ($messages as $message) {
             $this->SendDataToChildren(json_encode(['DataID' => self::MESSAGE_RX, ...$message], JSON_THROW_ON_ERROR));
         }
-        return '';
     }
 
-    private function tick(): ?int
+    private function tick(): void
     {
         $session = $this->session();
         $state = $session->state;
         $now = time();
-        if (!$this->HasActiveParent()) {
-            if ($state['phase'] === 'online') {
-                $this->report('The TCP connection to the MQTT broker was closed.', self::WAITING);
-            }
-            $parent = IPS_GetInstance($this->InstanceID)['ConnectionID'];
-            if ($parent !== 0 && $now >= $state['retry'] && IPS_GetProperty($parent, 'Open') === true) {
-                $this->reset('offline', $now + self::RECONNECT_DELAY);
-                return $parent;
-            }
-            $this->reset('offline', $state['retry']);
-            return null;
-        }
-        if ($now < $state['retry']) {
-            return null;
-        }
         try {
             switch ($state['phase']) {
-                case 'reset':
-                    // Reopen the TCP connection before sending another MQTT CONNECT.
-                    $this->reset('offline', $now + 1);
-                    return IPS_GetInstance($this->InstanceID)['ConnectionID'];
-                case 'offline':
-                    $session->state['phase'] = 'connecting';
-                    $this->transmit($session, $this->connectPacket());
-                    break;
                 case 'connecting':
                     if ($now - $state['lastSent'] >= self::TIMEOUT) {
                         throw new RuntimeException('The TCP port is reachable, but the broker did not answer the MQTT 5 connection.');
@@ -256,40 +206,149 @@ class MQTT5Client extends IPSModuleStrict
         } catch (RuntimeException $error) {
             $this->failed($error);
         }
-        return null;
     }
 
-    private function selectParent(): void
+    private function endpoint(): array
     {
-        $old = (int) $this->GetBuffer('Parent');
-        $current = IPS_GetInstance($this->InstanceID)['ConnectionID'];
-        if ($old !== $current) {
-            if ($old !== 0) {
-                $this->UnregisterMessage($old, IM_CHANGESTATUS);
-            }
-            if ($current !== 0) {
-                $this->RegisterMessage($current, IM_CHANGESTATUS);
-            }
-            $this->SetBuffer('Parent', (string) $current);
+        $host = trim($this->ReadPropertyString('Host'));
+        if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
+            $host = substr($host, 1, -1);
         }
+        $port = $this->ReadPropertyInteger('Port');
+        $ipv6 = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+        if ((!$ipv6 && !filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) || $port < 1 || $port > 65535) {
+            throw new RuntimeException('Check the MQTT broker host and port.');
+        }
+        $address = 'tcp://' . ($ipv6 ? '[' . $host . ']' : $host) . ':' . $port;
+        if (!$this->ReadPropertyBoolean('UseTLS')) {
+            return [$address, null];
+        }
+        $tls = [
+            'peer_name'        => rtrim($host, '.'),
+            'verify_peer'      => $this->ReadPropertyBoolean('VerifyPeer'),
+            'verify_peer_name' => $this->ReadPropertyBoolean('VerifyHost'),
+            'passphrase'       => $this->ReadPropertyString('KeyPassword')
+        ];
+        foreach (['CAFile' => 'cafile', 'CertificateFile' => 'local_cert', 'KeyFile' => 'local_pk'] as $property => $option) {
+            $file = trim($this->ReadPropertyString($property));
+            if ($file !== '') {
+                if (!preg_match('~^(?:/|[A-Z]:[/\\\\])~i', $file) || !is_file($file) || !is_readable($file)) {
+                    throw new RuntimeException('Check the local MQTT TLS certificate and key files.');
+                }
+                $tls[$option] = $file;
+            }
+        }
+        if (isset($tls['local_pk']) && !isset($tls['local_cert'])) {
+            throw new RuntimeException('Check the local MQTT TLS certificate and key files.');
+        }
+        return [$address, $tls];
     }
 
-    private function reopenSocket(int $parent): void
+    private function scheduleTransport(): void
     {
-        if ($this->GetTimerInterval('MqttTick') === 0 || $parent !== IPS_GetInstance($this->InstanceID)['ConnectionID']
-            || !IPS_GetProperty($parent, 'Open')) {
+        $revision = $this->GetBuffer('TransportRevision');
+        $worker = $this->workerSemaphore();
+        if ($revision === '' || !IPS_SemaphoreEnter($worker, 1)) {
             return;
         }
-        foreach (IPS_GetInstanceList() as $id) {
-            if ($id !== $this->InstanceID && IPS_GetInstance($id)['ConnectionID'] === $parent) {
-                $this->SetTimerInterval('MqttTick', 0);
-                throw new RuntimeException('Use a dedicated Client Socket for this MQTT 5 client.');
+        IPS_SemaphoreLeave($worker);
+        $script = sprintf('IPS_RequestAction(%d, "RunTransport", "%s");', $this->InstanceID, $revision);
+        if (!IPS_RunScriptText($script)) {
+            $this->report('The MQTT transport could not be started.', IS_INACTIVE);
+        }
+    }
+
+    private function transportActive(string $revision): bool
+    {
+        return $revision !== '' && IPS_GetKernelRunlevel() === KR_READY && IPS_InstanceExists($this->InstanceID)
+            && $revision === $this->GetBuffer('TransportRevision');
+    }
+
+    private function workerSemaphore(): string
+    {
+        return 'Mqtt5Client.Transport.' . $this->InstanceID;
+    }
+
+    private function runTransport(string $revision): void
+    {
+        $worker = $this->workerSemaphore();
+        if (!$this->transportActive($revision) || !IPS_SemaphoreEnter($worker, 1)) {
+            return;
+        }
+        try {
+            while ($this->transportActive($revision)) {
+                try {
+                    $endpoint = $this->locked(fn (): ?array => $this->transportActive($revision) ? $this->endpoint() : null);
+                    if ($endpoint === null) {
+                        return;
+                    }
+                    $stream = Transport::open(...$endpoint);
+                    try {
+                        $this->runConnection($stream, $revision);
+                    } finally {
+                        fclose($stream);
+                    }
+                } catch (RuntimeException $error) {
+                    $this->locked(function () use ($error, $revision): void
+                    {
+                        if ($this->transportActive($revision) && $this->session()->state['phase'] !== 'reset') {
+                            $this->reset();
+                            $this->report($error->getMessage(), IS_INACTIVE);
+                        }
+                    });
+                }
+                $retry = time() + self::RECONNECT_DELAY;
+                while ($this->transportActive($revision) && time() < $retry) {
+                    IPS_Sleep(250);
+                }
+            }
+        } finally {
+            IPS_SemaphoreLeave($worker);
+        }
+    }
+
+    /** @param resource $stream */
+    private function runConnection($stream, string $revision): void
+    {
+        $started = $this->locked(function () use ($revision): bool
+        {
+            if (!$this->transportActive($revision)) {
+                return false;
+            }
+            $this->reset('connecting');
+            $this->transmit($this->session(), $this->connectPacket());
+            return true;
+        });
+        if (!$started) {
+            return;
+        }
+        $outbound = '';
+        while ($this->transportActive($revision)) {
+            $queue = $this->locked(function () use ($revision, $outbound): ?string
+            {
+                if (!$this->transportActive($revision)) {
+                    return null;
+                }
+                $this->tick();
+                if ($this->session()->state['phase'] === 'reset') {
+                    return null;
+                }
+                if ($outbound !== '') {
+                    return '';
+                }
+                $bytes = $this->GetBuffer('Outbound');
+                $this->SetBuffer('Outbound', '');
+                return hex2bin($bytes);
+            });
+            if ($queue === null) {
+                return;
+            }
+            $outbound .= $queue;
+            $data = Transport::exchange($stream, $outbound);
+            if ($data !== '') {
+                $this->receive($data, $revision);
             }
         }
-        IPS_SetProperty($parent, 'Open', false);
-        IPS_ApplyChanges($parent);
-        IPS_SetProperty($parent, 'Open', true);
-        IPS_ApplyChanges($parent);
     }
 
     private function connectPacket(): string
@@ -323,34 +382,35 @@ class MQTT5Client extends IPSModuleStrict
 
     private function send(#[SensitiveParameter] string $packet): void
     {
-        $response = $this->SendDataToParent(json_encode(['DataID' => self::SOCKET_TX, 'Buffer' => bin2hex($packet)], JSON_THROW_ON_ERROR));
-        if ($response === 'false') {
-            throw new RuntimeException('The MQTT packet could not be sent through the Client Socket.');
+        $queue = $this->GetBuffer('Outbound');
+        if (strlen($queue) + 2 * strlen($packet) > 4 * Packet::LIMIT) {
+            throw new RuntimeException('The MQTT send queue is full.');
         }
+        $this->SetBuffer('Outbound', $queue . bin2hex($packet));
     }
 
     private function session(): Session
     {
         return new Session(json_decode($this->GetBuffer('Session'), true) ?? [
-            'phase'      => 'offline', 'retry' => 0, 'lastSent' => 0, 'ping' => 0, 'keepAlive' => self::KEEP_ALIVE,
+            'phase'      => 'offline', 'lastSent' => 0, 'ping' => 0, 'keepAlive' => self::KEEP_ALIVE,
             'identifier' => 0, 'limits' => [], 'subscribe' => [], 'incoming' => [], 'outgoing' => []
         ]);
     }
 
-    private function reset(string $phase = 'offline', int $retry = 0): void
+    private function reset(string $phase = 'offline'): void
     {
         $this->SetBuffer('Partial', '');
+        $this->SetBuffer('Outbound', '');
         $this->SetBuffer('Session', '');
         $session = $this->session();
         $session->state['phase'] = $phase;
-        $session->state['retry'] = $retry;
         $this->transmit($session, '');
     }
 
     private function failed(RuntimeException $error): void
     {
-        $this->reset('reset', time() + self::RECONNECT_DELAY);
-        $this->report($error->getMessage(), self::REJECTED, $error->getCode());
+        $this->reset('reset');
+        $this->report($error->getMessage(), IS_INACTIVE, $error->getCode());
     }
 
     private function report(string $message, int $status, int $reason = 0): void
