@@ -8,7 +8,7 @@ use Burki24\MosquittoBroker\Mqtt5\Session;
 require_once __DIR__ . '/Packet.php';
 require_once __DIR__ . '/Session.php';
 
-class Mqtt5Client extends IPSModuleStrict
+class MQTT5Client extends IPSModuleStrict
 {
     private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
     private const SOCKET_TX = '{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}';
@@ -139,7 +139,11 @@ class Mqtt5Client extends IPSModuleStrict
             if (!is_array($properties)) {
                 throw new RuntimeException($this->Translate('Enter the MQTT properties as a JSON object.'));
             }
-            [$id, $packet] = $session->publish($Topic, $Payload, $QoS, $Retain, $properties);
+            try {
+                [$id, $packet] = $session->publish($Topic, $Payload, $QoS, $Retain, $properties);
+            } catch (RuntimeException $error) {
+                throw new RuntimeException($this->Translate($error->getMessage()), $error->getCode());
+            }
             try {
                 $this->transmit($session, $packet);
             } catch (RuntimeException $error) {

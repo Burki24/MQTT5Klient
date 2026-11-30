@@ -26,7 +26,10 @@
             "The TCP connection to the MQTT broker was closed.": "Die TCP-Verbindung zum MQTT-Broker wurde geschlossen.",
             "Connect the MQTT 5 client before publishing.": "Bitte den MQTT‑5-Klienten vor dem Senden verbinden.",
             "Enter the MQTT properties as a JSON object.": "Bitte die MQTT-Eigenschaften als JSON-Objekt angeben.",
+            "The MQTT property is unavailable for this packet.": "Diese MQTT-Eigenschaft ist in diesem Paket nicht zulässig.",
+            "Enter MQTT user properties as a list of name and value pairs.": "Bitte MQTT-Benutzereigenschaften als Liste aus Name-Wert-Paaren angeben.",
             "Enter a valid MQTT property value.": "Bitte einen gültigen Wert für die MQTT-Eigenschaft angeben.",
+            "Enter a valid MQTT string of at most 65535 bytes.": "Bitte eine gültige MQTT-Zeichenfolge mit höchstens 65535 Byte angeben.",
             "Enter a valid subscription topic filter and QoS.": "Bitte einen gültigen Topic-Filter und eine QoS-Stufe für das Abonnement angeben.",
             "Enter a valid publish topic and QoS.": "Bitte ein gültiges Topic und eine QoS-Stufe zum Senden angeben.",
             "The MQTT broker rejected the login.": "Der MQTT-Broker hat die Anmeldung abgelehnt.",
@@ -42,7 +45,22 @@
             "The packet exceeds the MQTT broker size limit.": "Das Paket überschreitet die vom MQTT-Broker erlaubte Größe.",
             "The message payload must be valid UTF-8.": "Der Nachrichteninhalt muss gültiges UTF-8 sein.",
             "The broker closed the MQTT 5 session.": "Der Broker hat die MQTT‑5-Sitzung beendet.",
-            "The broker does not support the selected QoS or retained messages.": "Der Broker unterstützt die gewählte QoS-Stufe oder Retain-Nachrichten nicht."
+            "The broker does not support the selected QoS or retained messages.": "Der Broker unterstützt die gewählte QoS-Stufe oder Retain-Nachrichten nicht.",
+            "The MQTT packet is too large.": "Das MQTT-Paket ist zu groß.",
+            "The broker returned invalid MQTT properties.": "Der Broker hat ungültige MQTT-Eigenschaften zurückgegeben.",
+            "The broker sent an invalid MQTT string.": "Der Broker hat eine ungültige MQTT-Zeichenfolge gesendet.",
+            "The broker sent an invalid MQTT length.": "Der Broker hat eine ungültige MQTT-Paketlänge gesendet.",
+            "The broker sent an incomplete MQTT packet.": "Der Broker hat ein unvollständiges MQTT-Paket gesendet.",
+            "The broker did not return an MQTT 5 CONNACK.": "Der Broker hat keine MQTT‑5-Verbindungsbestätigung (CONNACK) gesendet.",
+            "The broker returned an unexpected MQTT 5 packet.": "Der Broker hat ein unerwartetes MQTT‑5-Paket gesendet.",
+            "The broker returned an invalid MQTT 5 CONNACK.": "Der Broker hat eine ungültige MQTT‑5-Verbindungsbestätigung (CONNACK) gesendet.",
+            "The broker returned an invalid MQTT publication.": "Der Broker hat eine ungültige MQTT-Nachricht (PUBLISH) gesendet.",
+            "The broker sent an unexpected MQTT publication confirmation.": "Der Broker hat eine unerwartete MQTT-Sendebestätigung gesendet.",
+            "The broker returned an invalid MQTT subscription confirmation.": "Der Broker hat eine ungültige MQTT-Abo-Bestätigung gesendet.",
+            "The broker returned an unexpected MQTT keepalive reply.": "Der Broker hat eine unerwartete Antwort auf die MQTT-Keepalive-Anfrage gesendet.",
+            "The broker returned an invalid MQTT disconnect packet.": "Der Broker hat ein ungültiges MQTT-Trennpaket (DISCONNECT) gesendet.",
+            "The broker returned an invalid MQTT confirmation.": "Der Broker hat eine ungültige MQTT-Bestätigung gesendet.",
+            "The broker returned an invalid MQTT packet identifier.": "Der Broker hat eine ungültige MQTT-Paket-ID gesendet."
         }
     }
 }
