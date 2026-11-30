@@ -35,6 +35,12 @@ In einer isolierten Debian-Bookworm-ARM64-VM lief der native Symcon-Kernel 9.0-8
 
 Vor und nach dem Update auf die geprüfte Library-Laufzeit 2.1.4 wurde ein Vollbackup in einen leeren Symcon-Datenordner entpackt. `settings.json`, Passwortdatei, persistente Datenbank und Übernahmedaten waren nach dem Entpacken jeweils bytegleich. In beiden Fällen startete der Broker automatisch und lieferte die Retain-Nachricht aus. Nach dem zweiten Restore lieferte er auch die vor der Übernahme für eine persistente Sitzung zwischengespeicherte QoS-1-Nachricht aus. Praxistests mit `armhf` und physischer Raspberry-Pi-Hardware stehen für diesen Ablauf aus.
 
+### Trennung der Linux-Prozesse beim Start
+
+Der Linux-Startcode schließt im Broker-Kindprozess die geerbten Dateideskriptoren ab Nummer 3 vor `exec`. Auf Debian verwendet er Bash für mehrstellige Deskriptoren. Der separate Test mit BusyBox `sh` prüfte die Deskriptoren 8, 42 und 513 sowie die PID des ausgeführten Prozesses.
+
+In der ARM64-VM mit Symcon 9.0 hielt der frühere Broker-Prozess dieselben offenen Sockets für den API-Port `3777` und die SIP-Ports `5060` und `5061` wie Symcon. Nach der Korrektur blieben diese Ports beim Symcon-Prozess. Nach dessen abruptem Ende waren die Ports frei. Derselbe Broker-Prozess lauschte weiterhin am MQTT-Port und Symcon startete mit erreichbarer API neu. Übernahme, Update auf 2.1.4 und Vollbackup-Restore vor und nach dem Update bestanden erneut. Der Test auf physischer SymBox bleibt offen.
+
 ### Übernahme eines vorhandenen Windows-Brokers
 
 Im isolierten Windows Server Core mit Symcon 9.0 wurde ein laufender Mosquitto-2.1.2-Dienst auf seinem bisherigen Port übernommen. Die vorhandene Passwort-Hashdatei wurde bytegleich kopiert. Die Originalkonfiguration blieb unverändert und der ursprüngliche Dienst war nach dem Wechsel deaktiviert. In einem Negativtest stellte die Übernahme bei einem belegten Port die ursprüngliche Startart und den gestoppten Betriebszustand wieder her.

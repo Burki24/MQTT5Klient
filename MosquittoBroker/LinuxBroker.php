@@ -419,11 +419,24 @@ final class LinuxBroker extends Broker
     {
         // A ZIP backup can restore files under the account that extracted it.
         $this->prepareDirectory();
+        // Debian's dash only supports single-digit descriptors. BusyBox sh supports the full range.
+        $shell = is_executable('/bin/bash') ? ['/bin/bash', '-p'] : ['/bin/sh'];
         // The shell records the child PID before returning. All command arguments are passed separately.
         $this->run([
-            '/bin/sh', '-c', <<<'SH'
+            ...$shell, '-c', <<<'SH'
 umask 077
-"$@" </dev/null >/dev/null 2>&1 &
+(
+    # Close inherited Symcon handles in the child, including server sockets.
+    for entry in /proc/self/fd/*; do
+        fd=${entry##*/}
+        case "$fd" in
+            0|1|2) ;;
+            ''|*[!0-9]*) exit 1 ;;
+            *) eval "exec $fd>&-" || exit 1 ;;
+        esac
+    done
+    exec "$@"
+) </dev/null >/dev/null 2>&1 &
 pid=$!
 if ! printf '%s\n' "$pid" > broker.pid; then
     kill -TERM "$pid"

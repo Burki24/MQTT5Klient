@@ -81,6 +81,8 @@ Anschließend verwaltet die Instanz ihre eigenen Kopien der Programme, der Passw
 - **Stoppen** beendet den Broker geordnet. Ein manueller Stopp gilt bis zum nächsten manuellen Start oder bis zum nächsten Dienststart mit aktiviertem Autostart.
 - **Status aktualisieren** prüft den aktuellen Prozesszustand. Bei einem Bibliotheksupdate über Module Control wird der Broker geordnet gestoppt. Anschließend kann er wieder gestartet werden.
 
+Läuft auf dem Raspberry Pi oder unter SymOS nach einem Bibliotheksupdate noch ein Broker aus der vorherigen Version, verwende einmal **Stoppen** und anschließend **Starten / Konfiguration anwenden**. So kann Symcon bei einem unerwarteten Dienstende seine Ports auch bei weiterlaufendem Broker erneut öffnen.
+
 ## Wartung
 
 - **Fehlerhistorie** zeigt bis zu zehn Betriebsfehler mit Zeit, Aktion und Meldung. Aufeinanderfolgende identische Meldungen erscheinen einmal. Die Historie wird in der Symcon-Instanz gespeichert.
