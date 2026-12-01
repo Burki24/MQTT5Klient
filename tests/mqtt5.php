@@ -54,6 +54,86 @@ function checkMqtt5Protocol(): void
     }
 }
 
+function checkMqtt5Debug(string $modulePath, string $libraryId): void
+{
+    $module = json_decode(file_get_contents($modulePath . '/module.json'), true, flags: JSON_THROW_ON_ERROR);
+    IPS\ModuleLoader::loadSingleModule($modulePath, $libraryId);
+    require_once __DIR__ . '/Mqtt5DebugTestClient.php';
+    $definition = IPS\ModuleLoader::getModule($module['id']);
+    $definition['Class'] = Mqtt5DebugTestClient::class;
+    $instance = IPS\ObjectManager::registerObject(1);
+    IPS\InstanceManager::createInstance($instance, $definition);
+    $client = IPS\InstanceManager::getInstanceInterface($instance);
+    $secret = 'mqtt-private-fixture-unique';
+    IPS_SetProperty($instance, 'Host', 'private-broker.invalid');
+    IPS_SetProperty($instance, 'Username', $secret);
+    IPS_SetProperty($instance, 'Password', $secret);
+    IPS_SetProperty($instance, 'Subscriptions', json_encode([['Topic' => $secret . '/#', 'QoS' => 1]], JSON_THROW_ON_ERROR));
+    IPS_SetProperty($instance, 'Enabled', true);
+    $client->MessageSink(0, 0, IPS_KERNELSTARTED, [$secret]);
+    $getBuffer = new ReflectionMethod(IPSModuleStrict::class, 'GetBuffer');
+    $receive = new ReflectionMethod(MQTT5Client::class, 'receive');
+    $revision = $getBuffer->invoke($client, 'TransportRevision');
+
+    $reset = new ReflectionMethod(MQTT5Client::class, 'reset');
+    $reset->invoke($client, 'connecting');
+    $receive->invoke($client, "\x20\x03\x00\x87\x00", $revision);
+    check(statusIs($instance, IS_INACTIVE), 'A denied login must still deactivate the client.');
+    $reset->invoke($client, 'connecting');
+    $receive->invoke($client, "\x20\x03\x00\x00\x00\x90\x04\x00\x01\x00\x01", $revision);
+    check(statusIs($instance, IS_ACTIVE), 'An accepted CONNACK must still activate the client.');
+
+    $properties = json_encode(['UserProperties' => [['arbitrary', $secret]]], JSON_THROW_ON_ERROR);
+    $publication = $client->Publish($secret . '/out', $secret, 1, false, $properties);
+    check($publication === 2, 'The publish method must still return its packet identifier.');
+    $receive->invoke($client, Packet::frame(0x40, pack('n', $publication) . "\x87\0"), $revision);
+    $receive->invoke($client, Packet::frame(0x30, Packet::field($secret . '/in', true) . "\0" . $secret), $revision);
+    $last = json_decode(GetValue(IPS_GetObjectIDByIdent('LastMessage', $instance)), true, flags: JSON_THROW_ON_ERROR);
+    check(base64_decode($last['PayloadBase64'], true) === $secret, 'Debug must preserve the original received payload.');
+    try {
+        $client->RequestAction('Publish', $secret);
+        check(false, 'An invalid publish action must still be rejected.');
+    } catch (RuntimeException $error) {
+        check($error->getMessage() === 'Enter a valid publish topic and QoS.', 'The original publish action error was changed.');
+    }
+
+    $logs = IPS\DebugServer::getDebugMessages($instance);
+    $starts = [];
+    $ends = [];
+    foreach ($logs as $log) {
+        $data = json_decode($log['Data'], true, flags: JSON_THROW_ON_ERROR);
+        check(array_keys($data) === ['Instanz', 'Vorgang', 'Aufruf', 'Meldung', 'Bezug'], 'Debug must use the shared envelope.');
+        $call = $data['Vorgang'] . '/' . $data['Aufruf'];
+        if (str_contains($log['Message'], ' | START | ')) {
+            $starts[$call] = $log['Message'];
+        }
+        if (str_contains($log['Message'], ' | ENDE | ')) {
+            $ends[$call] = $log['Message'];
+        }
+    }
+    check($starts !== [] && array_diff_key($starts, $ends) === [] && array_diff_key($ends, $starts) === [], 'Debug starts and ends must be paired.');
+    $messageSink = array_search(true, array_map(static fn (string $message): bool => str_contains($message, ' | MessageSink:'), $starts), true);
+    check(is_string($messageSink), 'The kernel start must be traced.');
+    $operation = strstr($messageSink, '/', true);
+    $nested = array_filter($starts, static fn (string $message, string $call): bool => str_starts_with($call, $operation . '/')
+        && $call !== $messageSink && str_contains($message, ' | ApplyChanges:'), ARRAY_FILTER_USE_BOTH);
+    check(count($nested) === 1, 'Nested calls must share their operation, with distinct call numbers.');
+    $text = implode("\n", array_column($logs, 'Data'));
+    foreach ([$secret, base64_encode($secret), 'private-broker.invalid'] as $privateData) {
+        check(!str_contains($text, $privateData), 'Debug must exclude credentials, topics, payloads and private endpoints.');
+    }
+    check(str_contains($text, 'Der MQTT-Broker hat die Anmeldung abgelehnt.')
+        && str_contains($text, 'Der Broker hat die Abonnements bestätigt.')
+        && str_contains($text, 'Der Broker hat die Veröffentlichung abgelehnt.')
+        && str_contains($text, '"Ziel":"LastMessage"')
+        && str_contains($text, 'Durch Ausnahme abgebrochen.'), 'Debug must expose accepted and rejected broker results and the received status.');
+
+    $client->failDebug = true;
+    $queued = $getBuffer->invoke($client, 'Outbound');
+    check($client->Publish($secret . '/out', $secret, 0, false, '{}') === 0, 'A broken debug channel must not change publication behavior.');
+    check(strlen($getBuffer->invoke($client, 'Outbound')) > strlen($queued), 'A broken debug channel must not prevent queuing.');
+}
+
 function checkBridgeConfiguration(): void
 {
     $routes = [

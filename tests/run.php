@@ -223,6 +223,8 @@ checkRaspberryPiAdoptionConfiguration();
 checkSymOsAdoptionConfiguration();
 $library = json_decode(file_get_contents($root . '/library.json'), true, 512, JSON_THROW_ON_ERROR);
 IPS\Kernel::reset();
+checkMqtt5Debug($root . '/Mqtt5Client', $library['id']);
+IPS\Kernel::reset();
 IPS\ModuleLoader::loadSingleModule($modulePath, $library['id']);
 
 class FailingMaintenanceBroker extends Broker

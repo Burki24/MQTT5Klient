@@ -6,7 +6,7 @@ Der MQTT‑5-Klient sendet und empfängt Nachrichten direkt in Symcon ab 9.0. Di
 
 1. Lege eine Instanz **MQTT 5 Client** an und trage Host und Port des Brokers dort ein. Für einen lokalen Mosquitto-Broker sind das normalerweise `127.0.0.1` und `1883`. Aktiviere TLS, wenn der Zielbroker es verwendet. Lass die Zertifikats- und Hostnamenprüfung aktiv. Für eine eigene Zertifizierungsstelle oder ein Klient-Zertifikat kannst du absolute Pfade zu lokal lesbaren PEM-Dateien eintragen.
 2. Trage im MQTT‑5-Klienten bei Bedarf die Zugangsdaten ein. Wenn die Client-ID leer bleibt, erzeugt die Instanz eine eigene.
-3. Füge unter **Abonnements** je Topic-Filter eine Zeile hinzu und wähle QoS 0, 1 oder 2. **Eigene Nachrichten ausblenden** aktiviert die MQTT‑5-Option *No Local* für dieses Abonnement.
+3. Füge unter **Abonnements** je Topic-Filter eine Zeile hinzu und wähle QoS 0, 1 oder 2. Der Filter `beispiel` empfängt nur Nachrichten auf genau diesem Topic. Mit `beispiel/#` empfängst du auch dessen Untertopics. Ein führender Schrägstrich gehört zum Topic und muss mit den gesendeten Topics übereinstimmen. **Eigene Nachrichten ausblenden** aktiviert die MQTT‑5-Option *No Local* für dieses Abonnement.
 4. Aktiviere den Klienten und übernimm die Änderungen. Bis die MQTT-Sitzung steht, zeigt die Instanz den Status **Inaktiv**. Die Variable **Verbindung** zeigt den Sitzungsstatus und Fehlermeldungen. Nach einer Unterbrechung verbindet sich der Klient erneut und abonniert die Filter wieder. Jede aktivierte Instanz nutzt dafür einen Symcon-Skriptthread.
 
 ### Bestehende Instanzen umstellen
