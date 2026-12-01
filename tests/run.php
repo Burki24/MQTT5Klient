@@ -140,12 +140,19 @@ function mqttConnectionTest(int $instance, string $username = '', #[SensitivePar
     }
 }
 
-function availablePort(): array
+function availablePort(bool $brokerListener = false): array
 {
-    $listener = stream_socket_server('tcp://127.0.0.1:0');
-    check(is_resource($listener), 'An isolated test port could not be allocated.');
-    $port = (int) substr(strrchr(stream_socket_get_name($listener, false), ':'), 1);
-    return [$listener, $port];
+    // Keep Windows broker listeners outside the default dynamic port range.
+    $chooseBrokerPort = $brokerListener && PHP_OS_FAMILY === 'Windows';
+    for ($attempt = 0; $attempt < ($chooseBrokerPort ? 16 : 1); ++$attempt) {
+        $requested = $chooseBrokerPort ? random_int(20000, 29989) : 0;
+        $listener = @stream_socket_server('tcp://127.0.0.1:' . $requested);
+        if (is_resource($listener)) {
+            $port = (int) substr(strrchr(stream_socket_get_name($listener, false), ':'), 1);
+            return [$listener, $port];
+        }
+    }
+    throw new RuntimeException('An isolated test port could not be allocated.');
 }
 
 function mqttString(string $value): string
@@ -414,7 +421,7 @@ try {
         file_put_contents($runtimeDirectory . '/runtime/version', Broker::VERSION);
         check(!$broker->isInstalled(), 'A Windows runtime marker satisfied the Linux installation check.');
     }
-    [$occupied, $occupiedPort] = availablePort();
+    [$occupied, $occupiedPort] = availablePort(brokerListener: true);
     $occupiedSettings = ['port' => $occupiedPort, 'allowLan' => false];
     IPS_RequestAction($instance, 'CheckPort', $occupiedSettings);
     $portMessage = $interface->formUpdates['PortMessage']['caption'];
@@ -438,12 +445,16 @@ try {
     IPS_ApplyChanges($instance);
     $settings = ['port' => (int) $suggestion[1], 'allowLan' => false];
     IPS_RequestAction($instance, 'CheckPort', json_encode($settings, JSON_THROW_ON_ERROR));
-    check($interface->formUpdates['PortMessage']['caption'] === "MQTT port {$settings['port']} is available.", 'The port check rejected the free port.');
+    $portMessage = $interface->formUpdates['PortMessage']['caption'];
+    check($portMessage === "MQTT port {$settings['port']} is available.", "The port check rejected port {$settings['port']}: $portMessage");
     IPS_RequestAction($instance, 'InstallAndStart', json_encode($settings, JSON_THROW_ON_ERROR));
-    check(statusIs($instance, 203), 'The combined action must queue the installation.');
+    $operationMessage = $interface->formUpdates['OperationMessage']['caption'] ?? '';
+    check(statusIs($instance, 203), "The combined action did not queue installation on port {$settings['port']}: $operationMessage");
     IPS_RequestAction($instance, 'RunInstall', 0);
     $port = $settings['port'];
-    check($broker->isInstalled() && statusIs($instance, IS_ACTIVE), 'The installation timer must install and start the broker.');
+    $operationMessage = $interface->formUpdates['OperationMessage']['caption'] ?? '';
+    check($broker->isInstalled(), "The installation timer did not install the broker for port $port: $operationMessage");
+    check(statusIs($instance, IS_ACTIVE), "The installed broker did not become active on port $port: $operationMessage");
     check($interface->formUpdates['ActiveConnection']['caption'] === "Active MQTT connections: 127.0.0.1:$port", 'The open form must display the active listener after installation.');
     $runningForm = $formFields();
     $overview = 'Mosquitto version ' . Broker::VERSION;

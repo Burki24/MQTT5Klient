@@ -310,7 +310,7 @@ function checkBridgeConfiguration(): void
 
 function checkBrokerBridge(array $definition, int $first, int $firstPort, #[SensitiveParameter] string $password): void
 {
-    [$testPortSocket, $secondPort] = availablePort();
+    [$testPortSocket, $secondPort] = availablePort(brokerListener: true);
     fclose($testPortSocket);
     $second = IPS\ObjectManager::registerObject(1);
     IPS\InstanceManager::createInstance($second, $definition);
@@ -320,7 +320,8 @@ function checkBrokerBridge(array $definition, int $first, int $firstPort, #[Sens
         IPS_ApplyChanges($second);
         IPS_RequestAction($second, 'InstallAndStart', 0);
         IPS_RequestAction($second, 'RunInstall', 0);
-        check(statusIs($second, IS_ACTIVE), 'The second broker did not start.');
+        $operationMessage = IPS\InstanceManager::getInstanceInterface($second)->formUpdates['OperationMessage']['caption'] ?? '';
+        check(statusIs($second, IS_ACTIVE), "The second broker did not become active on port $secondPort: $operationMessage");
 
         $topic = 'bridge-test/' . bin2hex(random_bytes(5));
         $routes = [
