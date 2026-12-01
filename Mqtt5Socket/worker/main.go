@@ -1,0 +1,366 @@
+// The transport owns one broker connection. Symcon drives the MQTT session
+// through authenticated, short requests to an ephemeral loopback listener.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	packetLimit    = 1024 * 1024
+	receiveMaximum = 8
+	connectTimeout = 5 * time.Second
+	idleTimeout    = 30 * time.Second
+)
+
+type configuration struct {
+	Token   string
+	Address string
+	TLS     *tlsSettings
+}
+
+type tlsSettings struct {
+	Host        string
+	VerifyPeer  bool
+	VerifyHost  bool
+	CAFile      string
+	Certificate string
+	Key         string
+}
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		serve()
+		return
+	}
+	bootstrap()
+}
+
+// The launcher exits as soon as the worker obtains its private port. No
+// Symcon request or parent pipe is kept open by the running connection.
+func bootstrap() {
+	input, err := io.ReadAll(io.LimitReader(os.Stdin, 512*1024))
+	if err != nil {
+		return
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return
+	}
+	command := exec.Command(executable, "serve")
+	detach(command)
+	command.Stdin = bytes.NewReader(input)
+	stdout, err := command.StdoutPipe()
+	if err != nil || command.Start() != nil {
+		return
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		_ = command.Process.Kill()
+	}
+	_ = stdout.Close()
+	_ = command.Process.Release()
+	if err == nil {
+		fmt.Print(line)
+	}
+}
+
+func serve() {
+	var config configuration
+	if json.NewDecoder(io.LimitReader(os.Stdin, 512*1024)).Decode(&config) != nil || len(config.Token) != 64 {
+		return
+	}
+	_ = os.Stdin.Close()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return
+	}
+	defer listener.Close()
+	fmt.Println(listener.Addr().(*net.TCPAddr).Port)
+	_ = os.Stdout.Close()
+
+	relay := &transport{
+		token: config.Token, lastCall: time.Now(), stop: make(chan struct{}),
+		start: make(chan string, 1), incoming: make(chan frame, 2), outgoing: make(chan []byte, receiveMaximum),
+		held: make(map[uint16][]byte),
+	}
+	server := http.Server{
+		Handler: relay, ReadHeaderTimeout: time.Second, ReadTimeout: 2 * time.Second,
+		WriteTimeout: 2 * time.Second, MaxHeaderBytes: 4096,
+	}
+	server.SetKeepAlivesEnabled(false)
+	go relay.connect(config)
+	go relay.monitor(&server)
+	_ = server.Serve(listener)
+}
+
+type frame struct {
+	wire []byte
+	err  string
+}
+
+type transport struct {
+	token    string
+	mu       sync.Mutex
+	lastCall time.Time
+	stop     chan struct{}
+	start    chan string
+	ready    bool
+	failure  string
+	current  []byte
+	held     map[uint16][]byte
+	incoming chan frame
+	outgoing chan []byte
+}
+
+func (t *transport) monitor(server *http.Server) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-t.stop:
+			_ = server.Close()
+			return
+		case <-ticker.C:
+			t.mu.Lock()
+			expired := time.Since(t.lastCall) > idleTimeout
+			t.mu.Unlock()
+			if expired {
+				_ = server.Close()
+				return
+			}
+		}
+	}
+}
+
+func (t *transport) connect(config configuration) {
+	socket, err := net.DialTimeout("tcp", config.Address, connectTimeout)
+	if err != nil {
+		t.start <- "tcp-open"
+		return
+	}
+	defer socket.Close()
+	if config.TLS != nil {
+		options, err := config.TLS.configuration()
+		if err != nil {
+			t.start <- "tls-open"
+			return
+		}
+		secure := tls.Client(socket, options)
+		_ = socket.SetDeadline(time.Now().Add(connectTimeout))
+		if secure.Handshake() != nil {
+			t.start <- "tls-open"
+			return
+		}
+		_ = socket.SetDeadline(time.Time{})
+		socket = secure
+	}
+	t.start <- ""
+	go t.write(socket)
+	reader := bufio.NewReader(socket)
+	defer close(t.incoming)
+	for {
+		wire, cause := readFrame(reader)
+		t.incoming <- frame{wire, cause}
+		if cause != "" {
+			return
+		}
+	}
+}
+
+func (t *transport) write(socket net.Conn) {
+	for {
+		select {
+		case wire := <-t.outgoing:
+			_ = socket.SetWriteDeadline(time.Now().Add(connectTimeout))
+			if _, err := socket.Write(wire); err != nil {
+				_ = socket.Close()
+				return
+			}
+		case <-t.stop:
+			return
+		}
+	}
+}
+
+func readFrame(reader *bufio.Reader) ([]byte, string) {
+	first, err := reader.ReadByte()
+	if err != nil {
+		return nil, "tcp-closed"
+	}
+	header := []byte{first}
+	remaining := 0
+	for shift := 0; shift < 28; shift += 7 {
+		part, err := reader.ReadByte()
+		if err != nil {
+			return nil, "tcp-closed"
+		}
+		header = append(header, part)
+		remaining |= int(part&127) << shift
+		if part&128 == 0 {
+			if len(header)+remaining > packetLimit {
+				return nil, "packet-size"
+			}
+			wire := make([]byte, len(header)+remaining)
+			copy(wire, header)
+			if _, err := io.ReadFull(reader, wire[len(header):]); err != nil {
+				return nil, "tcp-closed"
+			}
+			return wire, ""
+		}
+	}
+	return nil, "packet-length"
+}
+
+func (t *transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+t.token)) != 1 {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.lastCall = time.Now()
+	switch r.URL.Path {
+	case "/poll":
+		t.poll(w)
+	case "/send":
+		wire, err := io.ReadAll(http.MaxBytesReader(w, r.Body, packetLimit))
+		if err != nil || len(wire) == 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		select {
+		case t.outgoing <- wire:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	case "/hold", "/release":
+		t.acknowledge(w, r)
+	case "/stop":
+		w.WriteHeader(http.StatusNoContent)
+		select {
+		case <-t.stop:
+		default:
+			close(t.stop)
+		}
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (t *transport) poll(w http.ResponseWriter) {
+	if !t.ready && t.failure == "" {
+		select {
+		case t.failure = <-t.start:
+			t.ready = t.failure == ""
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+	}
+	t.current = nil
+	if t.failure == "" {
+		select {
+		case packet, ok := <-t.incoming:
+			if !ok {
+				t.failure = "tcp-closed"
+			} else if packet.err != "" {
+				t.failure = packet.err
+			} else {
+				t.current = packet.wire
+				writeFrame(w, packet.wire)
+				return
+			}
+		default:
+		}
+	}
+	if t.failure != "" {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, t.failure)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (t *transport) acknowledge(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	number, err := strconv.ParseUint(query.Get("id"), 10, 16)
+	if err != nil || number == 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	id := uint16(number)
+	if r.URL.Path == "/hold" {
+		if _, exists := t.held[id]; !exists && len(t.held) < receiveMaximum && t.current != nil {
+			t.held[id] = t.current
+		}
+	} else {
+		wire := t.held[id]
+		delete(t.held, id)
+		if wire != nil && query.Get("deliver") == "1" {
+			writeFrame(w, wire)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeFrame(w http.ResponseWriter, wire []byte) {
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(wire)))
+	_, _ = w.Write(wire)
+}
+
+func (s *tlsSettings) configuration() (*tls.Config, error) {
+	config := &tls.Config{ServerName: strings.TrimSuffix(s.Host, "."), MinVersion: tls.VersionTLS12}
+	if s.CAFile != "" && s.VerifyPeer {
+		pem, err := os.ReadFile(s.CAFile)
+		config.RootCAs = x509.NewCertPool()
+		if err != nil || !config.RootCAs.AppendCertsFromPEM(pem) {
+			return nil, errors.New("invalid CA")
+		}
+	}
+	if s.Certificate != "" {
+		keyPair, err := tls.X509KeyPair([]byte(s.Certificate), []byte(s.Key))
+		if err != nil {
+			return nil, err
+		}
+		config.Certificates = []tls.Certificate{keyPair}
+	}
+	if s.VerifyPeer && s.VerifyHost {
+		return config, nil
+	}
+	config.InsecureSkipVerify = true // The separately selected checks are applied below.
+	config.VerifyConnection = func(state tls.ConnectionState) error {
+		if s.VerifyHost {
+			return state.PeerCertificates[0].VerifyHostname(config.ServerName)
+		}
+		if s.VerifyPeer {
+			options := x509.VerifyOptions{Roots: config.RootCAs, Intermediates: x509.NewCertPool()}
+			for _, certificate := range state.PeerCertificates[1:] {
+				options.Intermediates.AddCert(certificate)
+			}
+			_, err := state.PeerCertificates[0].Verify(options)
+			return err
+		}
+		return nil
+	}
+	return config, nil
+}

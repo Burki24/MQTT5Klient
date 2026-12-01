@@ -6,10 +6,69 @@ use Burki24\MosquittoBroker\BridgeConfiguration;
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\Session;
+use Burki24\MosquittoBroker\Mqtt5\Transport;
 
 require_once __DIR__ . '/../libs/Mqtt5DataFlow.php';
 require_once __DIR__ . '/../Mqtt5Client/Packet.php';
 require_once __DIR__ . '/../Mqtt5Client/Session.php';
+require_once __DIR__ . '/../Mqtt5Socket/Transport.php';
+
+function checkMqtt5Transport(): void
+{
+    [$listener, $port] = availablePort();
+    $worker = null;
+    $peer = null;
+    try {
+        $worker = Transport::start('127.0.0.1:' . $port, null, IPS_GetKernelDir());
+        $peer = stream_socket_accept($listener, 3);
+        check(is_resource($peer), 'The independent MQTT worker did not connect.');
+        stream_set_timeout($peer, 3);
+        $unauthorized = ['Token' => str_repeat('0', 64)] + $worker;
+        check(Transport::request($unauthorized, '/poll')[0] === 403, 'The control socket must require the startup token.');
+
+        $ping = "\xc0\x00";
+        check(Transport::request($worker, '/send', $ping)[0] === 204 && fread($peer, 2) === $ping, 'The worker did not forward outgoing packets.');
+        $wire = Packet::frame(0x34, str_repeat("\0\xff", 450 * 1024));
+        fwrite($peer, substr($wire, 0, 3));
+        check(Transport::request($worker, '/poll')[0] === 204, 'The worker exposed a partial MQTT packet.');
+        $rest = substr($wire, 3);
+        while ($rest !== '') {
+            $written = fwrite($peer, $rest);
+            check($written > 0, 'Could not deliver the test packet to the worker.');
+            $rest = substr($rest, $written);
+        }
+        $await = static function (int $expected) use ($worker): array
+        {
+            $deadline = microtime(true) + 3;
+            do {
+                $response = Transport::request($worker, '/poll');
+                if ($response[0] === $expected) {
+                    return $response;
+                }
+                usleep(10000);
+            } while (microtime(true) < $deadline);
+            return $response;
+        };
+        check($await(200) === [200, $wire], 'A large, fragmented packet was changed by the worker.');
+        check(Transport::request($worker, '/hold?id=1')[0] === 204, 'The worker did not retain the incoming QoS 2 frame.');
+        check(Transport::request($worker, '/release?id=1&deliver=1') === [200, $wire], 'The worker altered the retained QoS 2 frame.');
+        fclose($peer);
+        $peer = null;
+        check($await(502) === [502, 'tcp-closed'], 'The worker did not report the disconnected broker.');
+    } finally {
+        if (is_resource($peer)) {
+            fclose($peer);
+        }
+        fclose($listener);
+        if ($worker !== null) {
+            try {
+                Transport::request($worker, '/stop');
+            } catch (RuntimeException) {
+                // The worker may close its listener before the final response reaches the test.
+            }
+        }
+    }
+}
 
 function checkMqtt5Protocol(): void
 {
@@ -209,6 +268,18 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $queued = count($client->outbound);
     check($client->Publish($secret . '/out', $secret, 0, false, '{}') === 0, 'A broken debug channel must not change publication behavior.');
     check(count($client->outbound) === $queued + 1, 'A broken debug channel must not prevent queuing.');
+
+    $interruptionTime = IPS_GetObjectIDByIdent('LastInterruptionAt', $instance);
+    $interruptionReason = IPS_GetObjectIDByIdent('LastInterruptionReason', $instance);
+    check(GetValue($interruptionTime) === 0, 'A rejected login is not an interruption of an established session.');
+    $transport('Frame', "\xe0\x01\x8e");
+    $time = GetValue($interruptionTime);
+    $reason = GetValue($interruptionReason);
+    check($time >= time() - 3 && str_contains($reason, '0x8E'), 'The interrupted session must retain its time and MQTT reason code.');
+    $transport('Open');
+    $transport('Frame', "\x20\x03\x00\x00\x00");
+    check(statusIs($instance, IS_ACTIVE) && GetValue($interruptionTime) === $time
+        && GetValue($interruptionReason) === $reason, 'Reconnection must preserve the last interruption.');
 }
 
 function checkBridgeConfiguration(): void

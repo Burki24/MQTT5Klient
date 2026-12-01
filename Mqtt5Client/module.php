@@ -140,6 +140,14 @@ class MQTT5Client extends IPSModuleStrict
         $this->RegisterVariableString('LastMessage', $this->Translate('Last message'), '', 1);
         $this->RegisterVariableString('SubscriptionsResult', $this->Translate('Subscription results'), '', 2);
         $this->RegisterVariableString('PublicationResult', $this->Translate('Publish confirmation'), '', 3);
+        $this->RegisterVariableInteger('LastInterruptionAt', $this->Translate('Last interruption'), [
+            'PRESENTATION'    => VARIABLE_PRESENTATION_DATE_TIME,
+            'DATE'            => 1,
+            'MONTH_TEXT'      => false,
+            'DAY_OF_THE_WEEK' => false,
+            'TIME'            => 2
+        ], 4);
+        $this->RegisterVariableString('LastInterruptionReason', $this->Translate('Last interruption reason'), '', 5);
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
     }
 
@@ -236,16 +244,23 @@ class MQTT5Client extends IPSModuleStrict
                     if ($session->state['phase'] !== 'reset' || $event === 'Error') {
                         $error = $data['Error'] ?? '';
                         $this->reset();
-                        $this->report(is_string($error) && in_array($error, [
-                            'The TCP connection to the MQTT broker was closed.',
-                            'The TCP connection to the MQTT broker could not be opened.',
-                            'The TLS connection to the MQTT broker could not be established.',
-                            'The MQTT transport could not be started.',
-                            'Check the MQTT broker host and port.',
-                            'Check the local MQTT TLS certificate and key files.',
-                            'The MQTT packet exceeds the client limit of 1 MiB.',
-                            'The broker sent an invalid MQTT length.'
-                        ], true) ? $error : 'Waiting for the MQTT 5 Socket and the broker connection.', IS_INACTIVE);
+                        $this->report(
+                            is_string($error) && in_array($error, [
+                                'The TCP connection to the MQTT broker was closed.',
+                                'The TCP connection to the MQTT broker could not be opened.',
+                                'The TLS connection to the MQTT broker could not be established.',
+                                'The MQTT transport could not be started.',
+                                'The MQTT transport executable is unavailable for this platform.',
+                                'The local MQTT transport process stopped responding.',
+                                'The local MQTT transport process could not forward the packet.',
+                                'Check the MQTT broker host and port.',
+                                'Check the local MQTT TLS certificate and key files.',
+                                'The MQTT packet exceeds the client limit of 1 MiB.',
+                                'The broker sent an invalid MQTT length.'
+                            ], true) ? $error : 'Waiting for the MQTT 5 Socket and the broker connection.',
+                            IS_INACTIVE,
+                            interrupted: $event === 'Error' && $session->state['phase'] === 'online'
+                        );
                     }
                 }
                 return [];
@@ -272,7 +287,7 @@ class MQTT5Client extends IPSModuleStrict
                     return $this->receiveFrame($session, $data['Buffer'] ?? null, $event === 'Deliver', $message);
                 }
             } catch (RuntimeException $error) {
-                $this->failed($error);
+                $this->failed($error, $session->state['phase'] === 'online');
                 return ['Close' => true];
             }
             return [];
@@ -473,17 +488,21 @@ class MQTT5Client extends IPSModuleStrict
         $this->saveSession($session, '');
     }
 
-    private function failed(RuntimeException $error): void
+    private function failed(RuntimeException $error, bool $interrupted): void
     {
         $this->debugFailure(__FUNCTION__, __LINE__, $error, 'Die aktuelle Sitzung wird zurückgesetzt.');
         $this->reset('reset');
-        $this->report($error->getMessage(), IS_INACTIVE, $error->getCode());
+        $this->report($error->getMessage(), IS_INACTIVE, $error->getCode(), $interrupted);
     }
 
-    private function report(string $message, int $status, int $reason = 0): void
+    private function report(string $message, int $status, int $reason = 0, bool $interrupted = false): void
     {
         $debugMessage = $this->debugMessage($message);
         $message = $this->Translate($message) . ($reason === 0 ? '' : sprintf(' (0x%02X)', $reason));
+        if ($interrupted) {
+            $this->DebugFlowWriteValue('LastInterruptionReason', $message, __FUNCTION__, __LINE__, false, ['MQTTGrundcode' => $reason]);
+            $this->DebugFlowWriteValue('LastInterruptionAt', time(), __FUNCTION__, __LINE__);
+        }
         $this->DebugFlowWriteValue('Connection', $message, __FUNCTION__, __LINE__, false, ['Verbindung' => $debugMessage, 'MQTTGrundcode' => $reason]);
         $this->SetStatus($status);
         $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Symcon-Instanzstatus gesetzt.', ['Ziel' => 'Instanzstatus', 'Wert' => $status]);

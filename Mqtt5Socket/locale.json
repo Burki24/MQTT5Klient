@@ -12,6 +12,7 @@
             "Client private key file (optional)": "Private Schlüsseldatei des Klienten (optional)",
             "Private key password (optional)": "Passwort für den privaten Schlüssel (optional)",
             "Enable MQTT 5 Socket": "MQTT 5 Socket aktivieren",
+            "Another MQTT client operation is in progress.": "Ein anderer Vorgang des MQTT-Klienten läuft bereits.",
             "Check the MQTT broker host, port and TLS settings.": "Bitte Host, Port und TLS-Einstellungen des MQTT-Brokers prüfen."
         }
     }

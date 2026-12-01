@@ -19,6 +19,8 @@ class MQTT5Socket extends IPSModuleStrict
     use DebugFlowHelper;
 
     private const RETRY_SECONDS = 5;
+    private const CONNECT_INTERVAL = 1000;
+    private const EXCHANGE_INTERVAL = 200;
     private const QUEUE_PART_BYTES = 240 * 1024;
     private const QUEUE_LIMIT_BYTES = 2 * self::QUEUE_PART_BYTES;
 
@@ -47,6 +49,7 @@ class MQTT5Socket extends IPSModuleStrict
         $this->DebugFlowCall(__FUNCTION__, __LINE__, function (): void
         {
             $this->SetBuffer('Revision', '');
+            $this->withWorker(fn () => $this->disconnect(), 5000);
             parent::Destroy();
         }, true);
     }
@@ -70,11 +73,7 @@ class MQTT5Socket extends IPSModuleStrict
     public function RequestAction(string $Ident, #[SensitiveParameter] mixed $Value): void
     {
         if ($Ident === 'TransportTick') {
-            $this->scheduleTransport();
-            return;
-        }
-        if ($Ident === 'RunTransport' && is_string($Value)) {
-            $this->DebugFlowCall(__FUNCTION__, __LINE__, fn () => $this->runTransport($Value), true, ['Aktion' => 'RunTransport']);
+            $this->withWorker(fn () => $this->transportTick(), 1);
         }
     }
 
@@ -118,22 +117,25 @@ class MQTT5Socket extends IPSModuleStrict
             return;
         }
         $this->SetBuffer('Revision', '');
-        $this->locked(fn () => $this->clearQueue());
         $this->SetTimerInterval('TransportTick', 0);
-        $this->SetStatus(IS_INACTIVE);
-        $this->notify('Close');
-        if (!$this->ReadPropertyBoolean('Enabled')) {
-            return;
-        }
-        try {
-            $this->endpoint();
-        } catch (RuntimeException $error) {
-            $this->notify('Error', '', ['Error' => $error->getMessage()]);
-            $this->SetStatus(201);
-            return;
-        }
-        $this->SetBuffer('Revision', bin2hex(random_bytes(16)));
-        $this->SetTimerInterval('TransportTick', 1000);
+        $this->withWorker(function (): void
+        {
+            $this->disconnect();
+            $this->SetStatus(IS_INACTIVE);
+            $this->SetBuffer('RetryAfter', '0');
+            $this->notify('Close');
+            if (!$this->ReadPropertyBoolean('Enabled')) {
+                return;
+            }
+            try {
+                $this->endpoint();
+            } catch (RuntimeException $error) {
+                $this->notify('Error', '', ['Error' => $error->getMessage()]);
+                $this->SetStatus(201);
+                return;
+            }
+            $this->SetTimerInterval('TransportTick', self::CONNECT_INTERVAL);
+        }, 5000);
     }
 
     private function endpoint(): array
@@ -147,117 +149,48 @@ class MQTT5Socket extends IPSModuleStrict
         if ((!$ipv6 && !filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) || $port < 1 || $port > 65535) {
             throw new RuntimeException('Check the MQTT broker host and port.');
         }
-        $address = 'tcp://' . ($ipv6 ? '[' . $host . ']' : $host) . ':' . $port;
+        $address = ($ipv6 ? '[' . $host . ']' : $host) . ':' . $port;
         if (!$this->ReadPropertyBoolean('UseTLS')) {
             return [$address, null];
         }
-        $tls = [
-            'peer_name'        => rtrim($host, '.'),
-            'verify_peer'      => $this->ReadPropertyBoolean('VerifyPeer'),
-            'verify_peer_name' => $this->ReadPropertyBoolean('VerifyHost'),
-            'passphrase'       => $this->ReadPropertyString('KeyPassword')
-        ];
-        foreach (['CAFile' => 'cafile', 'CertificateFile' => 'local_cert', 'KeyFile' => 'local_pk'] as $property => $option) {
+        $tls = ['Host' => $host, 'VerifyPeer' => $this->ReadPropertyBoolean('VerifyPeer'), 'VerifyHost' => $this->ReadPropertyBoolean('VerifyHost')];
+        foreach (['CAFile', 'CertificateFile', 'KeyFile'] as $property) {
             $file = trim($this->ReadPropertyString($property));
             if ($file !== '') {
                 if (!preg_match('~^(?:/|[A-Z]:[/\\\\])~i', $file) || !is_file($file) || !is_readable($file)) {
                     throw new RuntimeException('Check the local MQTT TLS certificate and key files.');
                 }
-                $tls[$option] = $file;
+                $tls[$property] = $file;
             }
         }
-        if (isset($tls['local_pk']) && !isset($tls['local_cert'])) {
+        if (isset($tls['KeyFile']) && !isset($tls['CertificateFile'])) {
             throw new RuntimeException('Check the local MQTT TLS certificate and key files.');
         }
         return [$address, $tls];
     }
 
-    private function scheduleTransport(): void
+    private function transportTick(): void
     {
-        $revision = $this->GetBuffer('Revision');
-        $worker = $this->workerSemaphore();
-        if ($revision === '' || !IPS_SemaphoreEnter($worker, 1)) {
+        if (IPS_GetKernelRunlevel() !== KR_READY || !$this->ReadPropertyBoolean('Enabled')) {
             return;
         }
-        IPS_SemaphoreLeave($worker);
-        $this->DebugFlowCall(__FUNCTION__, __LINE__, function () use ($revision): void
-        {
-            $script = sprintf('IPS_RequestAction(%d, "RunTransport", "%s");', $this->InstanceID, $revision);
-            if (!IPS_RunScriptText($script)) {
-                $this->notify('Error', '', ['Error' => 'The MQTT transport could not be started.']);
-            }
-        }, true, ['Auslöser' => 'TransportTick']);
-    }
-
-    private function runTransport(string $revision): void
-    {
-        $worker = $this->workerSemaphore();
-        if (!$this->active($revision) || !IPS_SemaphoreEnter($worker, 1)) {
-            return;
-        }
+        $worker = $this->worker();
+        $token = $this->GetBuffer('Connection');
         try {
-            while ($this->active($revision)) {
-                if (($this->notify('Probe')['Ready'] ?? false) !== true) {
-                    return;
+            if ($worker === null) {
+                if (time() >= (int) $this->GetBuffer('RetryAfter') && ($this->notify('Probe')['Ready'] ?? false) === true) {
+                    $this->startWorker();
                 }
-                $token = bin2hex(random_bytes(16));
-                $error = null;
-                try {
-                    $endpoint = $this->endpoint();
-                    $transport = $endpoint[1] === null ? 'TCP' : 'TLS';
-                    $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Verbindung zum MQTT-Broker wird geöffnet.', ['Transport' => $transport]);
-                    $stream = Transport::open(...$endpoint);
-                    try {
-                        if ($this->active($revision)) {
-                            $this->locked(fn () => $this->SetBuffer('Connection', $token));
-                            $this->SetStatus(IS_ACTIVE);
-                            $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'EMPFANG', 'Transportverbindung aufgebaut.', ['Transport' => $transport]);
-                            $this->exchange($stream, $revision, $token);
-                        }
-                    } finally {
-                        fclose($stream);
-                    }
-                } catch (RuntimeException $exception) {
-                    $error = $exception->getMessage();
-                    $this->DebugFlowException(__FUNCTION__, __LINE__, $exception);
-                } finally {
-                    if ($this->active($revision)) {
-                        $this->locked(fn () => $this->clearQueue());
-                        $this->SetStatus(IS_INACTIVE);
-                        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Transportverbindung beendet.');
-                        $this->notify($error === null ? 'Close' : 'Error', $token, ['Error' => $error]);
+                return;
+            }
+            if ($token !== '') {
+                if (time() !== (int) $this->GetBuffer('LastTick')) {
+                    $this->SetBuffer('LastTick', (string) time());
+                    if (!$this->handleReply($worker, $this->notify('Tick', $token))) {
+                        $this->retry($token);
+                        return;
                     }
                 }
-                $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Der Transport versucht es nach der Wartezeit erneut.', ['VerzögerungSekunden' => self::RETRY_SECONDS]);
-                $retry = microtime(true) + self::RETRY_SECONDS;
-                while ($this->active($revision) && microtime(true) < $retry) {
-                    IPS_Sleep(250);
-                }
-            }
-        } finally {
-            IPS_SemaphoreLeave($worker);
-        }
-    }
-
-    /** @param resource $stream */
-    private function exchange($stream, string $revision, string $token): void
-    {
-        $reply = $this->notify('Open', $token);
-        $outbound = $this->replyBytes($reply);
-        $buffer = '';
-        $held = [];
-        $lastTick = time();
-        while ($this->active($revision) && $reply !== [] && !($reply['Close'] ?? false)) {
-            $now = time();
-            if ($now !== $lastTick) {
-                $lastTick = $now;
-                $reply = $this->notify('Tick', $token);
-                if ($reply === [] || ($reply['Close'] ?? false)) {
-                    return;
-                }
-                $outbound .= $this->replyBytes($reply);
-            }
-            if ($outbound === '') {
                 $outbound = $this->locked(function (): string
                 {
                     $bytes = $this->GetBuffer('QueueFirst') . $this->GetBuffer('QueueSecond');
@@ -265,25 +198,127 @@ class MQTT5Socket extends IPSModuleStrict
                     $this->SetBuffer('QueueSecond', '');
                     return hex2bin($bytes);
                 });
+                $this->send($worker, $outbound);
             }
-            $buffer .= Transport::exchange($stream, $outbound);
-            while (($wire = Packet::takeFrameBytes($buffer)) !== null) {
-                $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Vollständiges MQTT-Paket an den Splitter übergeben.', ['PaketBytes' => strlen($wire)]);
-                $reply = $this->notify('Frame', $token, ['Buffer' => bin2hex($wire)]);
-                if ($reply === [] || ($reply['Close'] ?? false)) {
+            $deadline = hrtime(true) + 60_000_000;
+            do {
+                [$status, $wire] = Transport::request($worker, '/poll');
+                if ($status === 202) {
                     return;
                 }
-                $outbound .= $this->replyBytes($reply);
-                if (isset($reply['Hold']) && is_int($reply['Hold']) && count($held) < Packet::RECEIVE_MAXIMUM) {
-                    $held[$reply['Hold']] ??= $wire;
+                if ($status !== 200 && $status !== 204) {
+                    throw new RuntimeException(match ($wire) {
+                        'tcp-open'      => 'The TCP connection to the MQTT broker could not be opened.',
+                        'tls-open'      => 'The TLS connection to the MQTT broker could not be established.',
+                        'tcp-closed'    => 'The TCP connection to the MQTT broker was closed.',
+                        'packet-size'   => 'The MQTT packet exceeds the client limit of 1 MiB.',
+                        'packet-length' => 'The broker sent an invalid MQTT length.',
+                        default         => 'The local MQTT transport process stopped responding.'
+                    });
                 }
-                if (isset($reply['Release']) && is_int($reply['Release'])) {
-                    $id = $reply['Release'];
-                    if (($reply['Deliver'] ?? false) && isset($held[$id])) {
-                        $this->notify('Deliver', $token, ['Buffer' => bin2hex($held[$id])]);
+                if ($token === '') {
+                    $token = bin2hex(random_bytes(16));
+                    $this->locked(fn () => $this->SetBuffer('Connection', $token));
+                    $this->SetBuffer('LastTick', (string) time());
+                    $this->SetStatus(IS_ACTIVE);
+                    $this->SetTimerInterval('TransportTick', self::EXCHANGE_INTERVAL);
+                    $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'EMPFANG', 'Transportverbindung aufgebaut.');
+                    if (!$this->handleReply($worker, $this->notify('Open', $token))) {
+                        $this->retry($token);
+                        return;
                     }
-                    unset($held[$id]);
                 }
+                if ($status === 204) {
+                    return;
+                }
+                $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Vollständiges MQTT-Paket an den Splitter übergeben.', ['PaketBytes' => strlen($wire)]);
+                if (!$this->handleReply($worker, $this->notify('Frame', $token, ['Buffer' => bin2hex($wire)]), $token)) {
+                    $this->retry($token);
+                    return;
+                }
+            } while (hrtime(true) < $deadline);
+        } catch (RuntimeException $error) {
+            $this->DebugFlowException(__FUNCTION__, __LINE__, $error);
+            $this->retry($token, $error->getMessage());
+        }
+    }
+
+    private function startWorker(): void
+    {
+        [$address, $tls] = $this->endpoint();
+        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Verbindung zum MQTT-Broker wird geöffnet.', ['Transport' => $tls === null ? 'TCP' : 'TLS']);
+        if (isset($tls['CertificateFile'])) {
+            $tls['Certificate'] = @file_get_contents($tls['CertificateFile'], false, null, 0, 128 * 1024);
+            $keyFile = $tls['KeyFile'] ?? $tls['CertificateFile'];
+            $key = @openssl_pkey_get_private('file://' . $keyFile, $this->ReadPropertyString('KeyPassword'));
+            if ($tls['Certificate'] === false || $key === false || !@openssl_pkey_export($key, $privateKey)) {
+                throw new RuntimeException('Check the local MQTT TLS certificate and key files.');
+            }
+            $tls['Key'] = $privateKey;
+            unset($tls['CertificateFile'], $tls['KeyFile']);
+        }
+        $this->SetBuffer('Worker', json_encode(Transport::start($address, $tls, IPS_GetKernelDir()), JSON_THROW_ON_ERROR));
+    }
+
+    private function handleReply(#[SensitiveParameter] array $worker, #[SensitiveParameter] array $reply, string $token = ''): bool
+    {
+        if ($reply === [] || ($reply['Close'] ?? false)) {
+            return false;
+        }
+        if (is_int($reply['Hold'] ?? null)) {
+            [$status] = Transport::request($worker, '/hold?id=' . $reply['Hold']);
+            if ($status !== 204) {
+                throw new RuntimeException('The local MQTT transport process stopped responding.');
+            }
+        }
+        if (is_int($reply['Release'] ?? null)) {
+            $deliver = ($reply['Deliver'] ?? false) ? '1' : '0';
+            [$status, $wire] = Transport::request($worker, '/release?id=' . $reply['Release'] . '&deliver=' . $deliver);
+            if ($status === 200) {
+                $this->notify('Deliver', $token, ['Buffer' => bin2hex($wire)]);
+            } elseif ($status !== 204) {
+                throw new RuntimeException('The local MQTT transport process stopped responding.');
+            }
+        }
+        $wire = $reply['Buffer'] ?? '';
+        if (is_string($wire) && ctype_xdigit($wire) && strlen($wire) % 2 === 0 && strlen($wire) <= 2 * Packet::LIMIT) {
+            $this->send($worker, hex2bin($wire));
+        }
+        return true;
+    }
+
+    private function send(#[SensitiveParameter] array $worker, #[SensitiveParameter] string $wire): void
+    {
+        if ($wire !== '' && Transport::request($worker, '/send', $wire)[0] !== 204) {
+            throw new RuntimeException('The local MQTT transport process could not forward the packet.');
+        }
+    }
+
+    private function retry(string $token, ?string $error = null): void
+    {
+        $this->disconnect();
+        $this->SetStatus(IS_INACTIVE);
+        $this->SetBuffer('RetryAfter', (string) (time() + self::RETRY_SECONDS));
+        $this->SetTimerInterval('TransportTick', self::CONNECT_INTERVAL);
+        $this->notify($error === null ? 'Close' : 'Error', $token, ['Error' => $error]);
+        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Der Transport versucht es nach der Wartezeit erneut.', ['VerzögerungSekunden' => self::RETRY_SECONDS]);
+    }
+
+    private function worker(): ?array
+    {
+        return json_decode($this->GetBuffer('Worker'), true);
+    }
+
+    private function disconnect(): void
+    {
+        $worker = $this->worker();
+        $this->SetBuffer('Worker', '');
+        $this->locked(fn () => $this->clearQueue());
+        if ($worker !== null) {
+            try {
+                Transport::request($worker, '/stop');
+            } catch (RuntimeException) {
+                // A former worker exits automatically when its control socket is no longer polled.
             }
         }
     }
@@ -305,12 +340,6 @@ class MQTT5Socket extends IPSModuleStrict
         return $result;
     }
 
-    private function replyBytes(array $reply): string
-    {
-        $wire = $reply['Buffer'] ?? '';
-        return is_string($wire) && ctype_xdigit($wire) && strlen($wire) % 2 === 0 && strlen($wire) <= 2 * Packet::LIMIT ? hex2bin($wire) : '';
-    }
-
     private function clearQueue(): void
     {
         $this->SetBuffer('Connection', '');
@@ -318,15 +347,20 @@ class MQTT5Socket extends IPSModuleStrict
         $this->SetBuffer('QueueSecond', '');
     }
 
-    private function active(string $revision): bool
+    private function withWorker(callable $operation, int $timeout): void
     {
-        return $revision !== '' && IPS_GetKernelRunlevel() === KR_READY && IPS_InstanceExists($this->InstanceID)
-            && $revision === $this->GetBuffer('Revision');
-    }
-
-    private function workerSemaphore(): string
-    {
-        return 'Mqtt5Socket.Transport.' . $this->InstanceID;
+        $worker = 'Mqtt5Socket.Transport.' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($worker, $timeout)) {
+            if ($timeout === 1) {
+                return;
+            }
+            throw new RuntimeException($this->Translate('Another MQTT client operation is in progress.'));
+        }
+        try {
+            $operation();
+        } finally {
+            IPS_SemaphoreLeave($worker);
+        }
     }
 
     private function locked(callable $operation): mixed

@@ -2,6 +2,8 @@
 
 ## Neu
 
+- **MQTT 5 Socket** hält die Broker-Verbindung in einem lokalen Transportprozess. Der Wiederaufbau abonniert die MQTT-Themen erneut und verwendet die zuletzt angewendeten Einstellungen. **MQTT 5 Client** zeigt Zeitpunkt und Grund der letzten Unterbrechung an.
+
 - **MQTT 5 Socket** übernimmt TCP, TLS und den Wiederaufbau der Verbindung als eigene I/O-Instanz. **Achtung** Bestehende MQTT‑5-Klienten benötigen den Socket als Gateway. Skripte und eigene Kindmodule lesen empfangenen Text aus `Payload` und Binärdaten aus `PayloadHex`.
 - Broker, Socket und Klient liefern Debug-Meldungen in der Verwaltungskonsole. Der Klient zeigt MQTT-Topics, Nutzdaten und Eigenschaften vollständig an.
 

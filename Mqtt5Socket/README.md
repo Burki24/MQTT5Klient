@@ -2,6 +2,8 @@
 
 Der **MQTT 5 Socket** ist die I/O-Instanz für einen [MQTT 5 Client](../Mqtt5Client/README.md) ab Symcon 9.0. Er öffnet die TCP- oder TLS-Verbindung zum Broker und stellt sie nach einer Unterbrechung automatisch wieder her.
 
+Die Bibliothek bringt den Transportprozess für Windows x64 und für Linux x64, ARM64 und ARMv7 mit. Symcon startet ihn automatisch und verarbeitet MQTT-Nachrichten in kurzen Timeraufrufen. Beim Neuverbinden gelten die zuletzt angewendeten Einstellungen.
+
 ## Einrichtung
 
 1. Wähle im **MQTT 5 Client** einen **MQTT 5 Socket** als Gateway. Verwende pro Klient eine eigene Socket-Instanz.
@@ -14,3 +16,4 @@ Dateien für TLS werden im Vollbackup erfasst, wenn sie im Symcon-Datenordner li
 ## Lizenz
 
 Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LICENSE).
+Für die eingebundene Go-Standardbibliothek gelten die [Go-Lizenz](runtime/GO-LICENSE) und die [Patentfreigabe](runtime/GO-PATENTS).
