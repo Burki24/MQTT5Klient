@@ -80,6 +80,28 @@ final class Session
         return [$id, $frame];
     }
 
+    public static function readPublication(int $header, Packet $packet): array
+    {
+        $qos = ($header >> 1) & 3;
+        $topic = $packet->readField(true);
+        $id = $qos === 0 ? 0 : self::packetIdentifier($packet);
+        if (($header & 0xf0) !== 0x30 || $qos === 3 || ($qos === 0 && ($header & 8) !== 0) || !Packet::isTopic($topic, false)) {
+            throw new RuntimeException('The broker returned an invalid MQTT publication.');
+        }
+        $properties = $packet->readProperties([...Packet::PUBLISH_PROPERTIES, 'SubscriptionIdentifiers']);
+        if (isset($properties['CorrelationData'])) {
+            $properties['CorrelationData'] = base64_encode($properties['CorrelationData']);
+        }
+        return [$id, [
+            'Topic'      => $topic,
+            'Payload'    => $packet->rest(),
+            'QoS'        => $qos,
+            'Retain'     => ($header & 1) !== 0,
+            'Duplicate'  => ($header & 8) !== 0,
+            'Properties' => $properties
+        ]];
+    }
+
     private function connected(Packet $packet): array
     {
         $flags = $packet->byte();
@@ -103,30 +125,14 @@ final class Session
 
     private function incomingPublish(int $header, Packet $packet): array
     {
-        $qos = ($header >> 1) & 3;
-        $topic = $packet->readField(true);
-        $id = $qos === 0 ? 0 : $this->packetIdentifier($packet);
-        if ($qos === 3 || ($qos === 0 && ($header & 8) !== 0) || !Packet::isTopic($topic, false)) {
-            throw new RuntimeException('The broker returned an invalid MQTT publication.');
-        }
-        $properties = $packet->readProperties([...Packet::PUBLISH_PROPERTIES, 'SubscriptionIdentifiers']);
-        if (isset($properties['CorrelationData'])) {
-            $properties['CorrelationData'] = base64_encode($properties['CorrelationData']);
-        }
-        $message = [
-            'Topic'         => $topic,
-            'PayloadBase64' => base64_encode($packet->rest()),
-            'QoS'           => $qos,
-            'Retain'        => ($header & 1) !== 0,
-            'Duplicate'     => ($header & 8) !== 0,
-            'Properties'    => $properties
-        ];
+        [$id, $message] = self::readPublication($header, $packet);
+        $qos = $message['QoS'];
         if ($qos === 2) {
-            if (!isset($this->state['incoming'][$id]) && count($this->state['incoming']) >= 32) {
+            if (!isset($this->state['incoming'][$id]) && count($this->state['incoming']) >= Packet::RECEIVE_MAXIMUM) {
                 throw new RuntimeException('Too many MQTT messages are awaiting confirmation.');
             }
-            $this->state['incoming'][$id] ??= $message;
-            return ['reply' => Packet::frame(0x50, pack('n', $id))];
+            $this->state['incoming'][$id] = true;
+            return ['hold' => $id, 'reply' => Packet::frame(0x50, pack('n', $id))];
         }
         return ['message' => $message, 'reply' => $qos === 1 ? Packet::frame(0x40, pack('n', $id)) : ''];
     }
@@ -134,11 +140,12 @@ final class Session
     private function releaseMessage(Packet $packet): array
     {
         [$id, $reason] = $this->readAcknowledgement($packet);
-        $message = $this->state['incoming'][$id] ?? null;
+        $pending = isset($this->state['incoming'][$id]);
         unset($this->state['incoming'][$id]);
         return [
-            'message' => $reason < 0x80 ? $message : null,
-            'reply'   => Packet::frame(0x70, pack('n', $id) . ($message === null ? "\x92" : ''))
+            'release' => $id,
+            'deliver' => $pending && $reason < 0x80,
+            'reply'   => Packet::frame(0x70, pack('n', $id) . ($pending ? '' : "\x92"))
         ];
     }
 
@@ -206,7 +213,7 @@ final class Session
         return [$id, $reason];
     }
 
-    private function packetIdentifier(Packet $packet): int
+    private static function packetIdentifier(Packet $packet): int
     {
         $id = $packet->short();
         if ($id === 0) {

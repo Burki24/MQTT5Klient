@@ -12,5 +12,6 @@ final class ValidateStructureTest extends TestCaseSymconValidation
         $this->validateLibrary($root);
         $this->validateModule($root . '/MosquittoBroker');
         $this->validateModule($root . '/Mqtt5Client');
+        $this->validateModule($root . '/Mqtt5Socket');
     }
 }

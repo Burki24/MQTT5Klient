@@ -2,7 +2,6 @@
     "translations": {
         "de": {
             "Enable MQTT 5 client": "MQTT‑5-Klient aktivieren",
-            "Configure the broker connection here. Existing installations need to transfer their Client Socket settings once.": "Die Broker-Verbindung wird hier eingerichtet. Bei bestehenden Installationen müssen die Werte aus dem Client Socket einmalig übertragen werden.",
             "Broker host": "Broker-Host",
             "Broker port": "Broker-Port",
             "TLS settings": "TLS-Einstellungen",
@@ -72,7 +71,10 @@
             "The broker returned an unexpected MQTT keepalive reply.": "Der Broker hat eine unerwartete Antwort auf die MQTT-Keepalive-Anfrage gesendet.",
             "The broker returned an invalid MQTT disconnect packet.": "Der Broker hat ein ungültiges MQTT-Trennpaket (DISCONNECT) gesendet.",
             "The broker returned an invalid MQTT confirmation.": "Der Broker hat eine ungültige MQTT-Bestätigung gesendet.",
-            "The broker returned an invalid MQTT packet identifier.": "Der Broker hat eine ungültige MQTT-Paket-ID gesendet."
+            "The broker returned an invalid MQTT packet identifier.": "Der Broker hat eine ungültige MQTT-Paket-ID gesendet.",
+            "Configure host, port and TLS in the connected MQTT 5 Socket.": "Host, Port und TLS werden in der verbundenen Instanz MQTT 5 Socket eingerichtet.",
+            "Waiting for the MQTT 5 Socket and the broker connection.": "Warte auf den MQTT 5 Socket und die Broker-Verbindung.",
+            "The MQTT transport did not accept the packet.": "Der MQTT-Transport hat das Paket nicht angenommen."
         }
     }
 }

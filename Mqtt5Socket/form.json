@@ -1,0 +1,69 @@
+{
+    "elements": [
+        {
+            "type": "CheckBox",
+            "name": "Enabled",
+            "caption": "Enable MQTT 5 Socket"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "Host",
+            "caption": "Broker host"
+        },
+        {
+            "type": "NumberSpinner",
+            "name": "Port",
+            "caption": "Broker port",
+            "minimum": 1,
+            "maximum": 65535
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "TLS settings",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "UseTLS",
+                    "caption": "Use TLS"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "VerifyPeer",
+                    "caption": "Verify the broker certificate"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "VerifyHost",
+                    "caption": "Verify the broker host name"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CAFile",
+                    "caption": "CA certificate file (optional)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CertificateFile",
+                    "caption": "Client certificate file (optional)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "KeyFile",
+                    "caption": "Client private key file (optional)"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "KeyPassword",
+                    "caption": "Private key password (optional)"
+                }
+            ]
+        }
+    ],
+    "status": [
+        {
+            "code": 201,
+            "icon": "error",
+            "caption": "Check the MQTT broker host, port and TLS settings."
+        }
+    ]
+}

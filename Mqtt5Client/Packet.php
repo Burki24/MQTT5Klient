@@ -9,6 +9,7 @@ use RuntimeException;
 final class Packet
 {
     public const LIMIT = 1048576;
+    public const RECEIVE_MAXIMUM = 8;
     public const PUBLISH_PROPERTIES = [
         'PayloadFormatIndicator', 'MessageExpiryInterval', 'ContentType', 'ResponseTopic', 'CorrelationData', 'UserProperties'
     ];
@@ -65,11 +66,22 @@ final class Packet
 
     public static function takeFrame(string &$buffer): ?array
     {
+        $wire = self::takeFrameBytes($buffer);
+        if ($wire === null) {
+            return null;
+        }
+        $cursor = new self($wire);
+        $header = $cursor->byte();
+        return [$header, new self($cursor->read($cursor->variableNumber()))];
+    }
+
+    public static function takeFrameBytes(string &$buffer): ?string
+    {
         if (strlen($buffer) < 2) {
             return null;
         }
         $cursor = new self($buffer);
-        $header = $cursor->byte();
+        $cursor->byte();
         $length = $cursor->variableNumber(true);
         if ($length === null) {
             return null;
@@ -81,16 +93,16 @@ final class Packet
         if (strlen($buffer) < $size) {
             return null;
         }
-        $packet = new self($cursor->read($length));
+        $packet = substr($buffer, 0, $size);
         $buffer = substr($buffer, $size);
-        return [$header, $packet];
+        return $packet;
     }
 
     public static function connect(string $id, string $user, #[\SensitiveParameter] string $password, int $keepAlive): string
     {
         $flags = 0x02 | ($user !== '' ? 0x80 : 0) | ($password !== '' ? 0x40 : 0);
         return self::frame(0x10, "\x00\x04MQTT\x05" . chr($flags) . pack('n', $keepAlive)
-            . self::properties(['MaximumPacketSize' => self::LIMIT, 'ReceiveMaximum' => 32], ['MaximumPacketSize', 'ReceiveMaximum'])
+            . self::properties(['MaximumPacketSize' => self::LIMIT, 'ReceiveMaximum' => self::RECEIVE_MAXIMUM], ['MaximumPacketSize', 'ReceiveMaximum'])
             . self::field($id, true) . ($user === '' ? '' : self::field($user, true))
             . ($password === '' ? '' : self::field($password, false)));
     }

@@ -1,0 +1,18 @@
+{
+    "translations": {
+        "de": {
+            "Broker host": "Broker-Host",
+            "Broker port": "Broker-Port",
+            "TLS settings": "TLS-Einstellungen",
+            "Use TLS": "TLS verwenden",
+            "Verify the broker certificate": "Broker-Zertifikat prüfen",
+            "Verify the broker host name": "Broker-Hostnamen prüfen",
+            "CA certificate file (optional)": "CA-Zertifikatsdatei (optional)",
+            "Client certificate file (optional)": "Klient-Zertifikatsdatei (optional)",
+            "Client private key file (optional)": "Private Schlüsseldatei des Klienten (optional)",
+            "Private key password (optional)": "Passwort für den privaten Schlüssel (optional)",
+            "Enable MQTT 5 Socket": "MQTT 5 Socket aktivieren",
+            "Check the MQTT broker host, port and TLS settings.": "Bitte Host, Port und TLS-Einstellungen des MQTT-Brokers prüfen."
+        }
+    }
+}

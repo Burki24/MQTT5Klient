@@ -1,0 +1,16 @@
+{
+    "id": "{58114D36-F301-4B65-B1B9-E13219051059}",
+    "name": "MQTT 5 Socket",
+    "type": 1,
+    "vendor": "Burkhard Kneiseler",
+    "aliases": [],
+    "url": "https://mosquitto.org/",
+    "parentRequirements": [],
+    "childRequirements": [
+        "{E1C0C14A-EBED-4D4B-ABDB-116358ED7F73}"
+    ],
+    "implemented": [
+        "{ABBADD64-766E-4533-9A67-E6A417D22F4B}"
+    ],
+    "prefix": "MOSQ5IO"
+}

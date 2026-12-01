@@ -2,6 +2,9 @@
 
 ## Neu
 
+- **MQTT 5 Socket** übernimmt TCP, TLS und den Wiederaufbau der Verbindung als eigene I/O-Instanz. **Achtung** Bestehende MQTT‑5-Klienten benötigen den Socket als Gateway. Skripte und eigene Kindmodule lesen empfangenen Text aus `Payload` und Binärdaten aus `PayloadHex`.
+- Broker, Socket und Klient liefern Debug-Meldungen in der Verwaltungskonsole. Der Klient zeigt MQTT-Topics, Nutzdaten und Eigenschaften vollständig an.
+
 - Der **MQTT 5 Client** zeigt Verbindungsaufbau, Wiederverbindung, Abonnements, Nachrichten und Fehler im Symcon-Debugfenster an. Zugangsdaten, Topics und Nachrichteninhalte bleiben geschützt.
 
 - Unter SymOS übernimmt eine neue Broker-Instanz einen vorbereiteten portablen Mosquitto‑2.1-Broker für ARM64. Laufzeit, Passwortdatei und MQTT-Daten bleiben beim Wechsel, bei Updates und im Symcon-Vollbackup verfügbar.
@@ -22,6 +25,8 @@
 - Der Modulquellcode steht unter der PolyForm Noncommercial License 1.0.0.
 
 ## Fixes
+
+- Der MQTT‑5-Klient empfängt große, fragmentierte Nachrichten vollständig. Symcon kürzt dabei keine noch unvollständigen Pakete mehr, die zuvor zu wiederholten Verbindungsabbrüchen führen konnten.
 
 - Auf Raspberry Pi und SymOS kann Symcon seine Ports nach einem unerwarteten Dienstende erneut öffnen, auch wenn der mit dieser Version gestartete Mosquitto-Broker weiterläuft.
 - Der MQTT‑5-Klient verbindet sich nach einem Abbruch über seinen eigenen TCP/TLS-Transport und abonniert seine Topics erneut. **Achtung** Bei bestehenden Instanzen müssen Host, Port und TLS-Optionen einmalig aus dem bisherigen Client Socket übertragen werden.
