@@ -411,6 +411,49 @@
         },
         {
             "type": "ExpansionPanel",
+            "name": "BridgeStatusPanel",
+            "caption": "Status of applied bridges",
+            "items": [
+                {
+                    "type": "List",
+                    "name": "BridgeStatus",
+                    "caption": "Bridge connections",
+                    "rowCount": 4,
+                    "add": false,
+                    "delete": false,
+                    "columns": [
+                        {
+                            "caption": "Bridge name",
+                            "name": "name",
+                            "width": "115px"
+                        },
+                        {
+                            "caption": "Target",
+                            "name": "target",
+                            "width": "160px"
+                        },
+                        {
+                            "caption": "Status",
+                            "name": "state",
+                            "width": "145px"
+                        },
+                        {
+                            "caption": "Last change",
+                            "name": "since",
+                            "width": "150px"
+                        },
+                        {
+                            "caption": "Last error",
+                            "name": "error",
+                            "width": "auto"
+                        }
+                    ],
+                    "values": []
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "name": "ErrorHistoryPanel",
             "caption": "Error history",
             "items": [

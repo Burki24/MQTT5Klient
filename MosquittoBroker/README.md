@@ -111,6 +111,12 @@ Für eine verschlüsselte Bridge speicherst du zuerst die Regel mit dem TLS-Port
 
 Die TLS-Dateien sind an den Bridge-Namen und das gespeicherte Ziel gebunden. Importiere sie erneut, wenn sich Host oder Port ändern. Über **TLS für die Bridge entfernen** kannst du die Bridge wieder für einen unverschlüsselten Zielanschluss konfigurieren. [Mosquitto-Bridge-Konfiguration](https://mosquitto.org/man/mosquitto-conf-5.html)
 
+### Betriebsstatus der Bridges
+
+Unter **Betriebsstatus der angewendeten Bridges** steht je Bridge eine Zeile mit Ziel, Verbindungszustand, letzter Zustandsänderung und letztem bekannten Fehler. Mehrere Topic-Regeln mit demselben Bridge-Namen teilen sich diese Zeile. Der letzte Fehler bleibt nach einer erfolgreichen Wiederverbindung als Diagnosehinweis sichtbar.
+
+Die Anzeige wird im Betrieb alle 30 Sekunden und über **Status aktualisieren** aktualisiert. Bei einer bestehenden Bridge übernimmst du die Diagnose mit **Starten / Konfiguration anwenden**. Die Meldungen unterscheiden unter anderem eine abgelehnte MQTT-Anmeldung, einen TLS-Fehler und eine unterbrochene Verbindung.
+
 ## Datensicherung
 
 Verwende ein vollständiges Symcon-Backup für die Wiederherstellung auf derselben Plattform. Die tägliche Sicherung von `settings.json` enthält die Instanzeinstellungen und die Fehlerhistorie. Das MQTT-Konto mit Passwort-Hash und die persistente MQTT-Datenbank liegen im Ordner `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis und werden vom Vollbackup erfasst. Die Datenbank enthält unter anderem Retain-Nachrichten und persistente Sitzungen samt gespeicherten Nachrichten. [Symcon-Dokumentation zur Datensicherung](https://www.symcon.de/de/service/dokumentation/datensicherung/)

@@ -533,12 +533,44 @@ function checkBrokerBridge(array $definition, int $first, int $firstPort, #[Sens
             fclose($firstSocket);
             fclose($secondSocket);
         }
+        $online = awaitBridgeStatus($second, 'peer', 'Connected', '–');
+        IPS_RequestAction($second, 'SaveBridgeCredentials', json_encode(['name' => 'peer', 'username' => 'mqtt-test', 'password' => 'wrong-bridge-test'], JSON_THROW_ON_ERROR));
+        IPS_RequestAction($second, 'Start', 0);
+        $rejected = awaitBridgeStatus($second, 'peer', 'Disconnected', 'The target broker rejected the bridge login.');
+        check($online['since'] !== '–' && $rejected['since'] !== '–', 'The last actual state transition must be dated.');
+        IPS_RequestAction($second, 'SaveBridgeCredentials', json_encode(['name' => 'peer', 'username' => 'mqtt-test', 'password' => $password], JSON_THROW_ON_ERROR));
         checkBrokerTls($first, $firstPort, $second, $secondPort, $directory, $password);
     } finally {
         IPS_RequestAction($second, 'Stop', 0);
         IPS_DeleteInstance($second);
         resetTestDirectory($directory);
     }
+}
+
+function awaitBridgeStatus(int $instance, string $name, string $state, string $error): array
+{
+    $module = IPS\InstanceManager::getInstanceInterface($instance);
+    $last = [];
+    $deadline = microtime(true) + 10;
+    do {
+        IPS_RequestAction($instance, 'CheckBroker', 0);
+        $form = json_decode($module->GetConfigurationForm(), true, flags: JSON_THROW_ON_ERROR);
+        foreach ($form['actions'] as $action) {
+            if (($action['name'] ?? '') !== 'BridgeStatusPanel') {
+                continue;
+            }
+            foreach ($action['items'][0]['values'] as $row) {
+                if ($row['name'] === $name) {
+                    $last = $row;
+                }
+            }
+        }
+        if (($last['state'] ?? '') === $state && ($last['error'] ?? '') === $error) {
+            return $last;
+        }
+        usleep(250000);
+    } while (microtime(true) < $deadline);
+    throw new RuntimeException('Unexpected bridge status: ' . json_encode($last, JSON_THROW_ON_ERROR));
 }
 
 function createTlsFixture(string $directory, string $name): array
@@ -586,6 +618,7 @@ function checkBrokerTls(int $first, int $firstPort, int $second, int $secondPort
         $action($second, 'ImportBridgeTls', ['name' => 'peer', 'ca' => $untrusted['certificate']]);
         IPS_RequestAction($second, 'Start', 0);
         check(statusIs($second, IS_ACTIVE), 'A bridge handshake error must leave the local listener available.');
+        awaitBridgeStatus($second, 'peer', 'Disconnected', 'TLS connection or certificate verification failed.');
         sendPacket($firstSocket, 0x82, "\0\x01\0" . mqttString($topic . '/#') . "\0");
         check(readPacket($firstSocket)[0] === 0x90, 'The TLS subscriber did not subscribe.');
         $secondSocket = mqttConnect($secondPort, 5);
@@ -610,6 +643,7 @@ function checkBrokerTls(int $first, int $firstPort, int $second, int $secondPort
             }
         } while (!$published && microtime(true) < $deadline);
         check($published, 'The TLS bridge did not deliver the authenticated publication.');
+        awaitBridgeStatus($second, 'peer', 'Connected', 'TLS connection or certificate verification failed.');
         IPS_SetProperty($second, 'Bridges', json_encode([['Host' => 'localhost'] + $route], JSON_THROW_ON_ERROR));
         IPS_ApplyChanges($second);
         check(statusIs($second, 204), 'Changing a TLS bridge target must require a new import and must not downgrade the active route to TCP.');

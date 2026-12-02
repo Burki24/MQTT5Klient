@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Burki24\MosquittoBroker;
 
+use Burki24\MosquittoBroker\Mqtt5\Transport;
 use FilesystemIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -12,10 +13,14 @@ use Throwable;
 
 require_once __DIR__ . '/BridgeConfiguration.php';
 require_once __DIR__ . '/TlsConfiguration.php';
+require_once __DIR__ . '/../Mqtt5Client/Packet.php';
+require_once __DIR__ . '/../Mqtt5Socket/Transport.php';
 
 abstract class Broker
 {
     public const VERSION = '2.1.4';
+    private const BRIDGE_MONITOR = 'bridge-monitor.json';
+    private const BRIDGE_MONITOR_FAILED = 'The bridge monitoring process could not start.';
 
     public function __construct(
         protected readonly string $directory,
@@ -295,8 +300,17 @@ abstract class Broker
             throw new RuntimeException('Save MQTT credentials before enabling access from the local network.');
         }
 
+        $bridges = BridgeConfiguration::render(
+            $this->bridges,
+            $this->bridgeCredentials,
+            $port,
+            basename($this->directory),
+            $this->tls['bridges'] ?? [],
+            $this->directory
+        );
         $address = $allowLan ? '0.0.0.0' : '127.0.0.1';
-        $config = "listener $port $address\nprotocol mqtt\npersistence true\nlog_dest none\n" . $this->platformConfiguration();
+        $log = $bridges === '' ? "log_dest none\n" : "log_dest stderr\nlog_type error\nlog_type notice\nlog_type debug\n";
+        $config = "listener $port $address\nprotocol mqtt\npersistence true\n" . $log . $this->platformConfiguration();
         $config .= $credentials === null ? "allow_anonymous true\n" : "allow_anonymous false\n"
             . $this->passwordConfiguration()
             . "# Credentials SHA-256: $credentials\n";
@@ -306,14 +320,7 @@ abstract class Broker
             }
             $config .= TlsConfiguration::listener($this->tls['listener'] ?? [], $this->directory);
         }
-        return $config . BridgeConfiguration::render(
-            $this->bridges,
-            $this->bridgeCredentials,
-            $port,
-            basename($this->directory),
-            $this->tls['bridges'] ?? [],
-            $this->directory
-        );
+        return $config . $bridges;
     }
 
     public function appliedConfiguration(): ?string
@@ -325,6 +332,36 @@ abstract class Broker
     public function appliedListener(): ?array
     {
         return $this->configurationListener($this->appliedConfiguration());
+    }
+
+    public function bridgeDiagnostics(bool $running): array
+    {
+        $bridges = BridgeConfiguration::applied($this->appliedConfiguration() ?? '');
+        if ($bridges === []) {
+            return [];
+        }
+        $states = [];
+        if ($running) {
+            $worker = json_decode((string) @file_get_contents($this->directory . '/' . self::BRIDGE_MONITOR, false, null, 0, 256), true);
+            if (is_int($worker['Port'] ?? null) && $worker['Port'] > 0 && $worker['Port'] <= 65535
+                && is_string($worker['Token'] ?? null) && preg_match('/\A[0-9a-f]{64}\z/', $worker['Token']) === 1) {
+                try {
+                    [$status, $wire] = Transport::request($worker, '/status');
+                    $states = $status === 200 ? json_decode($wire, true) ?? [] : [];
+                } catch (RuntimeException) {
+                    // Report that diagnostics are unavailable while the broker stays independent of the form.
+                }
+            }
+        }
+        foreach ($bridges as $id => &$bridge) {
+            $state = $states[$id] ?? [];
+            $bridge += [
+                'state' => $running ? ($state['state'] ?? 'unknown') : 'stopped',
+                'since' => $state['since'] ?? 0,
+                'error' => $state['error'] ?? ''
+            ];
+        }
+        return array_values($bridges);
     }
 
     public function checkPort(int $port, bool $allowLan): bool
@@ -443,6 +480,52 @@ abstract class Broker
     }
 
     abstract protected function launch(int $port): void;
+
+    protected function launchBridgeMonitor(array $command, bool $recordPid = false): ?int
+    {
+        $path = $this->directory . '/' . self::BRIDGE_MONITOR;
+        $this->clearBridgeMonitor();
+        $configuration = $this->appliedConfiguration() ?? '';
+        if (!str_contains($configuration, "\nlog_dest stderr\n")) {
+            return null;
+        }
+        $bridges = array_map(static fn (array $bridge): string => $bridge['name'], BridgeConfiguration::applied($configuration));
+        if ($bridges === []) {
+            return null;
+        }
+        try {
+            $launcher = Transport::workerCommand(dirname($this->directory, 2));
+        } catch (RuntimeException) {
+            // A missing diagnostics prerequisite must not prevent the broker from running.
+            return null;
+        }
+        $token = bin2hex(random_bytes(32));
+        $input = json_encode(['Token' => $token, 'Command' => $command, 'Bridges' => $bridges], JSON_THROW_ON_ERROR);
+        $started = $this->run([...$launcher, 'broker'], 5, true, $input, self::BRIDGE_MONITOR_FAILED);
+        if (preg_match('/\A([1-9][0-9]*) ([1-9][0-9]{0,4})\z/', trim($started), $match) !== 1 || (int) $match[2] > 65535) {
+            throw new RuntimeException(self::BRIDGE_MONITOR_FAILED);
+        }
+        $worker = ['Port' => (int) $match[2], 'Token' => $token];
+        try {
+            if ($recordPid) {
+                $this->writeFile($this->directory . '/broker.pid', $match[1] . "\n");
+            }
+            $this->writeFile($path, json_encode($worker, JSON_THROW_ON_ERROR));
+        } catch (RuntimeException $error) {
+            try {
+                Transport::request($worker, '/stop');
+            } catch (RuntimeException) {
+                // Start rollback also stops a broker whose PID was recorded.
+            }
+            throw $error;
+        }
+        return (int) $match[1];
+    }
+
+    protected function clearBridgeMonitor(): void
+    {
+        @unlink($this->directory . '/' . self::BRIDGE_MONITOR);
+    }
 
     protected function runtimeName(): string
     {
@@ -596,7 +679,7 @@ abstract class Broker
             if (@file_put_contents($temporary, $contents) !== strlen($contents)) {
                 throw new RuntimeException('A broker configuration file could not be saved.');
             }
-            if (basename($path) === 'mosquitto.conf' || TlsConfiguration::isFileName(basename($path))) {
+            if (in_array(basename($path), ['mosquitto.conf', self::BRIDGE_MONITOR], true) || TlsConfiguration::isFileName(basename($path))) {
                 $this->protectConfiguration($temporary);
             }
             if (!@rename($temporary, $path)) {

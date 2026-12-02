@@ -45,16 +45,25 @@ type tlsSettings struct {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "serve" {
-		serve()
-		return
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "serve":
+			serve()
+			return
+		case "broker":
+			bootstrap("serve-broker")
+			return
+		case "serve-broker":
+			serveBroker()
+			return
+		}
 	}
-	bootstrap()
+	bootstrap("serve")
 }
 
 // The launcher exits as soon as the worker obtains its private port. No
 // Symcon request or parent pipe is kept open by the running connection.
-func bootstrap() {
+func bootstrap(mode string) {
 	input, err := io.ReadAll(io.LimitReader(os.Stdin, 512*1024))
 	if err != nil {
 		return
@@ -63,7 +72,7 @@ func bootstrap() {
 	if err != nil {
 		return
 	}
-	command := exec.Command(executable, "serve")
+	command := exec.Command(executable, mode)
 	detach(command)
 	command.Stdin = bytes.NewReader(input)
 	stdout, err := command.StdoutPipe()

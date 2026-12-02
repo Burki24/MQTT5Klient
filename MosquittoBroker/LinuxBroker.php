@@ -255,6 +255,7 @@ final class LinuxBroker extends Broker
     {
         $pid = $this->processId();
         if ($pid === null) {
+            $this->clearBridgeMonitor();
             return;
         }
         try {
@@ -268,6 +269,7 @@ final class LinuxBroker extends Broker
         do {
             if ($this->processId() !== $pid) {
                 @unlink($this->directory . '/broker.pid');
+                $this->clearBridgeMonitor();
                 return;
             }
             usleep(50000);
@@ -321,6 +323,9 @@ final class LinuxBroker extends Broker
         }
         if (file_exists($this->directory . '/mosquitto.conf')) {
             $this->protectConfiguration($this->directory . '/mosquitto.conf');
+        }
+        if (file_exists($this->directory . '/bridge-monitor.json')) {
+            $this->protectConfiguration($this->directory . '/bridge-monitor.json');
         }
         foreach ($this->tlsFiles() as $path) {
             if (!is_file($path)) {
@@ -426,11 +431,12 @@ final class LinuxBroker extends Broker
     {
         // A ZIP backup can restore files under the account that extracted it.
         $this->prepareDirectory();
-        // Debian's dash only supports single-digit descriptors. BusyBox sh supports the full range.
-        $shell = is_executable('/bin/bash') ? ['/bin/bash', '-p'] : ['/bin/sh'];
-        // The shell records the child PID before returning. All command arguments are passed separately.
-        $this->run([
-            ...$shell, '-c', <<<'SH'
+        if ($this->launchBridgeMonitor($this->runningCommand(), true) === null) {
+            // Debian's dash only supports single-digit descriptors. BusyBox sh supports the full range.
+            $shell = is_executable('/bin/bash') ? ['/bin/bash', '-p'] : ['/bin/sh'];
+            // The shell records the child PID before returning. All command arguments are passed separately.
+            $this->run([
+                ...$shell, '-c', <<<'SH'
 umask 077
 (
     # Close inherited Symcon handles in the child, including server sockets.
@@ -450,8 +456,9 @@ if ! printf '%s\n' "$pid" > broker.pid; then
     exit 1
 fi
 SH,
-            'mosquitto-launcher', ...$this->runningCommand()
-        ], 5, false, '', 'Mosquitto could not start with the saved configuration.');
+                'mosquitto-launcher', ...$this->runningCommand()
+            ], 5, false, '', 'Mosquitto could not start with the saved configuration.');
+        }
 
         $deadline = microtime(true) + 6;
         do {

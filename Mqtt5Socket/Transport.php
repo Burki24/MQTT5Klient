@@ -15,7 +15,7 @@ final class Transport
     {
         $token = bin2hex(random_bytes(32));
         $input = json_encode(['Token' => $token, 'Address' => $address, 'TLS' => $tls], JSON_THROW_ON_ERROR);
-        $command = self::command($kernelDirectory);
+        $command = self::workerCommand($kernelDirectory);
         $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
         $process = @proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $null, 'w']], $pipes, null, null, [
             'bypass_shell' => true, 'create_no_window' => true
@@ -119,7 +119,7 @@ final class Transport
         return [$binary, $shell];
     }
 
-    private static function command(string $kernelDirectory): array
+    public static function workerCommand(string $kernelDirectory): array
     {
         [$binary, $shell] = self::checkRequirements();
         if (PHP_OS_FAMILY === 'Windows') {

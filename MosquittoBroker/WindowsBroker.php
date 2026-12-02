@@ -80,6 +80,7 @@ if ($broker) {
 PS, false, 'The broker could not be stopped.');
         }
         // Mosquitto writes the database with a private ACL when it stops.
+        $this->clearBridgeMonitor();
         $this->restoreDataPermissions();
     }
 
@@ -267,7 +268,7 @@ PS;
     {
         $this->powershell(self::MANAGE_ACCESS . "\n" . <<<'PS'
 Set-BrokerAccess (Get-Item -LiteralPath $brokerDirectory -Force)
-foreach ($name in 'credentials', 'mosquitto.db', 'mosquitto.conf', 'adoption-pending.json', 'adopted.json') {
+foreach ($name in 'credentials', 'mosquitto.db', 'mosquitto.conf', 'adoption-pending.json', 'adopted.json', 'bridge-monitor.json') {
     $path = Join-Path $brokerDirectory $name
     if (Test-Path -LiteralPath $path) {
         $item = Get-Item -LiteralPath $path -Force
@@ -327,14 +328,17 @@ PS, false, 'Windows could not set broker file permissions.');
 
     protected function launch(int $port): void
     {
-        $processId = $this->powershell(<<<'PS'
+        $processId = $this->launchBridgeMonitor([$this->directory . '/runtime/mosquitto.exe', '-c', 'mosquitto.conf']);
+        if ($processId === null) {
+            $processId = $this->powershell(<<<'PS'
 if ($broker) { throw 'Broker is already running' }
 $process = Start-Process -FilePath $executable -ArgumentList '-c mosquitto.conf' -WorkingDirectory $brokerDirectory -WindowStyle Hidden -PassThru
 if ($process.WaitForExit(350)) { throw 'Broker exited at startup' }
 $process.Id
 PS, true, 'Mosquitto could not start with the saved configuration.');
-        if (!ctype_digit($processId)) {
-            throw new RuntimeException('Mosquitto did not return a process ID.');
+            if (!ctype_digit($processId)) {
+                throw new RuntimeException('Mosquitto did not return a process ID.');
+            }
         }
 
         for ($attempt = 0; $attempt < 20; $attempt++) {

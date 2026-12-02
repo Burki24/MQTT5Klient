@@ -180,6 +180,11 @@ class MosquittoBroker extends IPSModuleStrict
                 case 'ErrorHistoryPanel':
                     $field['items'][0]['values'] = $this->errorHistoryRows($this->errorHistory());
                     break;
+                case 'BridgeStatusPanel':
+                    $bridges = $this->bridgeStatus();
+                    $field['visible'] = $bridges !== [];
+                    $field['items'][0]['values'] = $this->bridgeStatusRows($bridges);
+                    break;
             }
         }
         unset($field);
@@ -536,6 +541,7 @@ class MosquittoBroker extends IPSModuleStrict
         }
         $this->updateMaintenanceAvailability($broker, $version);
         $this->UpdateFormField('ActiveConnection', 'caption', $this->connectionCaption($running ? $broker->appliedListener() : null));
+        $this->updateBridgeStatus($broker, $running);
         $this->SetTimerInterval('CheckBroker', $running ? 30000 : 0);
         if ($version === null) {
             $this->SetStatus($broker->hasRuntime() ? self::INCOMPLETE_INSTALLATION : self::NOT_INSTALLED);
@@ -562,6 +568,68 @@ class MosquittoBroker extends IPSModuleStrict
         $material = json_decode($this->ReadAttributeString('TlsMaterial'), true);
         return is_array($material) && is_array($material['listener'] ?? []) && is_array($material['bridges'] ?? [])
             ? $material : ['invalid' => true];
+    }
+
+    private function bridgeStatus(): array
+    {
+        return json_decode($this->GetBuffer('BridgeStatus'), true) ?? [];
+    }
+
+    private function updateBridgeStatus(Broker $broker, bool $running): void
+    {
+        $previous = $this->bridgeStatus();
+        $current = [];
+        foreach ($broker->bridgeDiagnostics($running) as $bridge) {
+            $key = $bridge['name'] . ':' . $bridge['target'];
+            $before = $previous[$key] ?? [];
+            if ($bridge['state'] === 'stopped') {
+                $bridge['since'] = ($before['state'] ?? '') === 'stopped' ? $before['since'] : time();
+            }
+            if ($bridge['error'] === '') {
+                $bridge['error'] = $before['error'] ?? '';
+            }
+            if ($bridge['state'] !== ($before['state'] ?? '') || $bridge['error'] !== ($before['error'] ?? '')) {
+                $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'EMPFANG', 'Betriebsstatus der Bridge geändert.', [
+                    'Bridge' => $bridge['name'], 'Status' => $bridge['state'], 'Fehler' => $bridge['error']
+                ]);
+            }
+            $current[$key] = $bridge;
+        }
+        if ($current !== $previous) {
+            $this->SetBuffer('BridgeStatus', json_encode($current, JSON_THROW_ON_ERROR));
+            $this->UpdateFormField('BridgeStatusPanel', 'visible', $current !== []);
+            $this->UpdateFormField('BridgeStatus', 'values', json_encode($this->bridgeStatusRows($current), JSON_THROW_ON_ERROR));
+        }
+    }
+
+    private function bridgeStatusRows(array $bridges): array
+    {
+        $rows = [];
+        foreach ($bridges as $bridge) {
+            $state = match ($bridge['state']) {
+                'waiting'      => 'Waiting for first connection',
+                'connected'    => 'Connected',
+                'disconnected' => 'Disconnected',
+                'stopped'      => 'Local broker stopped',
+                default        => 'Diagnostics unavailable'
+            };
+            $error = match ($bridge['error']) {
+                'authentication'  => 'The target broker rejected the bridge login.',
+                'refused'         => 'The target broker refused the MQTT connection.',
+                'tls'             => 'TLS connection or certificate verification failed.',
+                'protocol'        => 'MQTT protocol error on the bridge.',
+                'network'         => 'The bridge connection could not be established or was lost.',
+                default           => ''
+            };
+            $rows[] = [
+                'name'   => $bridge['name'],
+                'target' => $bridge['target'],
+                'state'  => $this->Translate($state),
+                'since'  => $bridge['since'] > 0 ? date('Y-m-d H:i:s', $bridge['since']) : '–',
+                'error'  => $error === '' ? '–' : $this->Translate($error)
+            ];
+        }
+        return $rows;
     }
 
     private function listenerTlsCaption(): string

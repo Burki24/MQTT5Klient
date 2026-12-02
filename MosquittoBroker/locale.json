@@ -1,6 +1,23 @@
 {
     "translations": {
         "de": {
+            "Status of applied bridges": "Betriebsstatus der angewendeten Bridges",
+            "Bridge connections": "Bridge-Verbindungen",
+            "Target": "Ziel",
+            "Status": "Status",
+            "Last change": "Letzte Änderung",
+            "Last error": "Letzter Fehler",
+            "Waiting for first connection": "Warte auf erste Verbindung",
+            "Connected": "Verbunden",
+            "Disconnected": "Getrennt",
+            "Local broker stopped": "Lokaler Broker gestoppt",
+            "Diagnostics unavailable": "Diagnose nicht verfügbar",
+            "The target broker rejected the bridge login.": "Der Zielbroker hat die Bridge-Anmeldung abgelehnt.",
+            "The target broker refused the MQTT connection.": "Der Zielbroker hat die MQTT-Verbindung abgelehnt.",
+            "TLS connection or certificate verification failed.": "TLS-Verbindung oder Zertifikatsprüfung fehlgeschlagen.",
+            "MQTT protocol error on the bridge.": "MQTT-Protokollfehler auf der Bridge.",
+            "The bridge connection could not be established or was lost.": "Die Bridge-Verbindung konnte nicht aufgebaut werden oder ging verloren.",
+            "The bridge monitoring process could not start.": "Der Prozess zur Bridge-Diagnose konnte nicht gestartet werden.",
             "TLS for incoming MQTT connections": "TLS für eingehende MQTT-Verbindungen",
             "Use TLS on the MQTT port": "TLS am MQTT-Port verwenden",
             "Import a certificate and key to enable TLS on this MQTT port.": "Zertifikat und Schlüssel importieren, um TLS am MQTT-Port zu verwenden.",
