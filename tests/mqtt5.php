@@ -7,6 +7,7 @@ use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\Session;
 use Burki24\MosquittoBroker\Mqtt5\Transport;
+use Burki24\MosquittoBroker\Mqtt5\TransportRequirement;
 
 require_once __DIR__ . '/../libs/Mqtt5DataFlow.php';
 require_once __DIR__ . '/../Mqtt5Client/Packet.php';
@@ -15,6 +16,16 @@ require_once __DIR__ . '/../Mqtt5Socket/Transport.php';
 
 function checkMqtt5Transport(): void
 {
+    check(stream_wrapper_unregister('http'), 'The test could not disable PHP HTTP streams.');
+    try {
+        Transport::checkRequirements();
+        check(false, 'The transport must detect a missing HTTP stream wrapper before starting.');
+    } catch (TransportRequirement $error) {
+        check($error->getCode() === TransportRequirement::HTTP_STREAMS, 'The missing HTTP stream wrapper must produce its own diagnostic.');
+    } finally {
+        stream_wrapper_restore('http');
+    }
+
     [$listener, $port] = availablePort();
     $worker = null;
     $peer = null;

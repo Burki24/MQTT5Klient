@@ -81,27 +81,55 @@ final class Transport
         }
     }
 
-    private static function command(string $kernelDirectory): array
+    public static function checkRequirements(): array
     {
         $architecture = strtolower(php_uname('m'));
-        if (PHP_OS_FAMILY === 'Windows' && in_array($architecture, ['amd64', 'x86_64'], true)) {
-            $binary = __DIR__ . '/runtime/windows-amd64.exe';
-            if (is_file($binary)) {
-                return [self::windowsCopy($binary, $kernelDirectory)];
-            }
-        }
-        if (PHP_OS_FAMILY === 'Linux') {
-            $name = match ($architecture) {
+        $name = match (PHP_OS_FAMILY) {
+            'Windows' => in_array($architecture, ['amd64', 'x86_64'], true) ? 'windows-amd64.exe' : null,
+            'Linux'   => match ($architecture) {
                 'x86_64'            => 'linux-amd64',
                 'aarch64', 'arm64'  => PHP_INT_SIZE === 8 ? 'linux-arm64' : 'linux-arm',
                 'armv7l', 'armv8l'  => 'linux-arm',
-                default             => ''
-            };
-            $binary = __DIR__ . '/runtime/' . $name;
-            if ($name !== '' && is_file($binary) && (is_executable($binary) || @chmod($binary, 0755))) {
-                // PHP's process launch can inherit open Symcon descriptors on Linux.
-                $shell = is_executable('/bin/bash') ? ['/bin/bash', '-p'] : ['/bin/sh'];
-                return [...$shell, '-c', <<<'SH'
+                default             => null
+            },
+            default => null
+        };
+        if ($name === null) {
+            throw new TransportRequirement('The MQTT transport executable is unavailable for this platform.', TransportRequirement::PLATFORM);
+        }
+        foreach (['proc_open', 'proc_get_status', 'proc_terminate', 'proc_close'] as $function) {
+            if (!function_exists($function)) {
+                throw new TransportRequirement('The MQTT transport requires the PHP process functions.', TransportRequirement::PROCESS_FUNCTIONS);
+            }
+        }
+        if (!filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOLEAN) || !in_array('http', stream_get_wrappers(), true)) {
+            throw new TransportRequirement('The MQTT transport requires PHP HTTP streams (allow_url_fopen).', TransportRequirement::HTTP_STREAMS);
+        }
+        $binary = __DIR__ . '/runtime/' . $name;
+        if (!is_file($binary) || !is_readable($binary)) {
+            throw new TransportRequirement('The bundled MQTT transport executable is missing or cannot be used.', TransportRequirement::EXECUTABLE);
+        }
+        if (PHP_OS_FAMILY === 'Windows') {
+            return [$binary, []];
+        }
+        $shell = is_executable('/bin/bash') ? ['/bin/bash', '-p'] : ['/bin/sh'];
+        if (!is_executable($shell[0]) || !is_readable('/proc/self/fd')) {
+            throw new TransportRequirement('The Linux MQTT transport requires a shell and access to /proc/self/fd.', TransportRequirement::LINUX_LAUNCHER);
+        }
+        return [$binary, $shell];
+    }
+
+    private static function command(string $kernelDirectory): array
+    {
+        [$binary, $shell] = self::checkRequirements();
+        if (PHP_OS_FAMILY === 'Windows') {
+            return [self::windowsCopy($binary, $kernelDirectory)];
+        }
+        if (!is_executable($binary) && !@chmod($binary, 0755)) {
+            throw new TransportRequirement('The bundled MQTT transport executable is missing or cannot be used.', TransportRequirement::EXECUTABLE);
+        }
+        // PHP's process launch can inherit open Symcon descriptors on Linux.
+        return [...$shell, '-c', <<<'SH'
 for entry in /proc/self/fd/*; do
     fd=${entry##*/}
     case "$fd" in
@@ -112,11 +140,8 @@ for entry in /proc/self/fd/*; do
 done
 exec "$@"
 SH,
-                    'mqtt5-transport', $binary
-                ];
-            }
-        }
-        throw new RuntimeException('The MQTT transport executable is unavailable for this platform.');
+            'mqtt5-transport', $binary
+        ];
     }
 
     private static function windowsCopy(string $binary, string $kernelDirectory): string
@@ -150,4 +175,14 @@ SH,
         }
         return $cached;
     }
+}
+
+final class TransportRequirement extends RuntimeException
+{
+    public const PLATFORM = 202;
+    public const EXECUTABLE = 203;
+    public const PROCESS_FUNCTIONS = 204;
+    public const HTTP_STREAMS = 205;
+    public const LINUX_LAUNCHER = 206;
+    public const OPENSSL = 207;
 }

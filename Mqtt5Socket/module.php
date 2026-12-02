@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\Transport;
+use Burki24\MosquittoBroker\Mqtt5\TransportRequirement;
 use Burki24\SymconModuleHelper\DebugFlowHelper;
 
 require_once __DIR__ . '/../libs/Mqtt5DataFlow.php';
@@ -23,6 +24,8 @@ class MQTT5Socket extends IPSModuleStrict
     private const EXCHANGE_INTERVAL = 200;
     private const QUEUE_PART_BYTES = 240 * 1024;
     private const QUEUE_LIMIT_BYTES = 2 * self::QUEUE_PART_BYTES;
+    private const INVALID_ENDPOINT = 201;
+    private const START_FAILED = 208;
 
     public function Create(): void
     {
@@ -117,21 +120,21 @@ class MQTT5Socket extends IPSModuleStrict
             return;
         }
         $this->SetBuffer('Revision', '');
-        $this->SetTimerInterval('TransportTick', 0);
         $this->withWorker(function (): void
         {
+            $this->SetTimerInterval('TransportTick', 0);
             $this->disconnect();
             $this->SetStatus(IS_INACTIVE);
             $this->SetBuffer('RetryAfter', '0');
             $this->notify('Close');
-            if (!$this->ReadPropertyBoolean('Enabled')) {
-                return;
-            }
             try {
+                Transport::checkRequirements();
+                if (!$this->ReadPropertyBoolean('Enabled')) {
+                    return;
+                }
                 $this->endpoint();
             } catch (RuntimeException $error) {
-                $this->notify('Error', '', ['Error' => $error->getMessage()]);
-                $this->SetStatus(201);
+                $this->reportConfigurationError($error);
                 return;
             }
             $this->SetTimerInterval('TransportTick', self::CONNECT_INTERVAL);
@@ -165,6 +168,9 @@ class MQTT5Socket extends IPSModuleStrict
         }
         if (isset($tls['KeyFile']) && !isset($tls['CertificateFile'])) {
             throw new RuntimeException('Check the local MQTT TLS certificate and key files.');
+        }
+        if (isset($tls['CertificateFile']) && (!function_exists('openssl_pkey_get_private') || !function_exists('openssl_pkey_export'))) {
+            throw new TransportRequirement('MQTT TLS client certificates require the PHP OpenSSL key functions.', TransportRequirement::OPENSSL);
         }
         return [$address, $tls];
     }
@@ -237,9 +243,11 @@ class MQTT5Socket extends IPSModuleStrict
                     return;
                 }
             } while (hrtime(true) < $deadline);
+        } catch (TransportRequirement $error) {
+            $this->reportConfigurationError($error);
         } catch (RuntimeException $error) {
             $this->DebugFlowException(__FUNCTION__, __LINE__, $error);
-            $this->retry($token, $error->getMessage());
+            $this->retry($token, $error->getMessage(), $worker === null ? self::START_FAILED : IS_INACTIVE);
         }
     }
 
@@ -251,7 +259,9 @@ class MQTT5Socket extends IPSModuleStrict
             $tls['Certificate'] = @file_get_contents($tls['CertificateFile'], false, null, 0, 128 * 1024);
             $keyFile = $tls['KeyFile'] ?? $tls['CertificateFile'];
             $key = @openssl_pkey_get_private('file://' . $keyFile, $this->ReadPropertyString('KeyPassword'));
-            if ($tls['Certificate'] === false || $key === false || !@openssl_pkey_export($key, $privateKey)) {
+            // Exporting an existing key as PEM does not need a system OpenSSL configuration.
+            $options = ['config' => PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null'];
+            if ($tls['Certificate'] === false || $key === false || !@openssl_pkey_export($key, $privateKey, null, $options)) {
                 throw new RuntimeException('Check the local MQTT TLS certificate and key files.');
             }
             $tls['Key'] = $privateKey;
@@ -294,14 +304,23 @@ class MQTT5Socket extends IPSModuleStrict
         }
     }
 
-    private function retry(string $token, ?string $error = null): void
+    private function retry(string $token, ?string $error = null, int $status = IS_INACTIVE): void
     {
         $this->disconnect();
-        $this->SetStatus(IS_INACTIVE);
+        $this->SetStatus($status);
         $this->SetBuffer('RetryAfter', (string) (time() + self::RETRY_SECONDS));
         $this->SetTimerInterval('TransportTick', self::CONNECT_INTERVAL);
         $this->notify($error === null ? 'Close' : 'Error', $token, ['Error' => $error]);
         $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Der Transport versucht es nach der Wartezeit erneut.', ['VerzögerungSekunden' => self::RETRY_SECONDS]);
+    }
+
+    private function reportConfigurationError(RuntimeException $error): void
+    {
+        $this->SetTimerInterval('TransportTick', 0);
+        $status = $error instanceof TransportRequirement ? $error->getCode() : self::INVALID_ENDPOINT;
+        $this->SetStatus($status);
+        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'FEHLER', 'Der Transporttimer wurde wegen fehlender Voraussetzungen oder ungültiger Einstellungen angehalten.', ['Status' => $status]);
+        $this->notify('Error', '', ['Error' => $error->getMessage()]);
     }
 
     private function worker(): ?array

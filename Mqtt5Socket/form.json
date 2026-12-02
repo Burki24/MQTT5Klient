@@ -64,6 +64,41 @@
             "code": 201,
             "icon": "error",
             "caption": "Check the MQTT broker host, port and TLS settings."
+        },
+        {
+            "code": 202,
+            "icon": "error",
+            "caption": "The MQTT transport executable is unavailable for this platform."
+        },
+        {
+            "code": 203,
+            "icon": "error",
+            "caption": "The bundled MQTT transport executable is missing or cannot be used."
+        },
+        {
+            "code": 204,
+            "icon": "error",
+            "caption": "The MQTT transport requires the PHP process functions."
+        },
+        {
+            "code": 205,
+            "icon": "error",
+            "caption": "The MQTT transport requires PHP HTTP streams (allow_url_fopen)."
+        },
+        {
+            "code": 206,
+            "icon": "error",
+            "caption": "The Linux MQTT transport requires a shell and access to /proc/self/fd."
+        },
+        {
+            "code": 207,
+            "icon": "error",
+            "caption": "MQTT TLS client certificates require the PHP OpenSSL key functions."
+        },
+        {
+            "code": 208,
+            "icon": "error",
+            "caption": "The MQTT transport could not be started."
         }
     ]
 }

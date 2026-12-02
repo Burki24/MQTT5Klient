@@ -1,3 +1,10 @@
+# Unveröffentlicht
+
+## Fixes
+
+- **MQTT 5 Socket** zeigt fehlende Transportvoraussetzungen direkt in der Instanzkonfiguration an. Der Socket prüft die Plattform, die Transportdatei und die benötigten PHP-Funktionen vor dem Start.
+- TLS-Klientenschlüssel lassen sich auch verwenden, wenn Symcon auf dem System keine Standardkonfiguration für OpenSSL vorfindet.
+
 # 01.12.2026 - Version 0.23 (Beta)
 
 ## Fixes

@@ -13,6 +13,8 @@ Die Bibliothek bringt den Transportprozess für Windows x64 und für Linux x64, 
 
 Dateien für TLS werden im Vollbackup erfasst, wenn sie im Symcon-Datenordner liegen.
 
+Die Instanzkonfiguration zeigt fehlende Transportvoraussetzungen direkt im Status an. Sobald die gemeldete Voraussetzung erfüllt ist, übernimm die Einstellungen erneut. Bei einem vorübergehenden Verbindungsfehler versucht der Socket die Verbindung automatisch wiederherzustellen.
+
 ## Lizenz
 
 Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LICENSE).
