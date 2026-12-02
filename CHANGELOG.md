@@ -2,6 +2,7 @@
 
 ## Neu
 
+- **Mosquitto Broker** unterstützt TLS am MQTT-Port und für ausgehende MQTT‑5-Bridges. Die Konsole importiert PEM-Dateien, prüft den aktiven TLS-Port und sichert das importierte Material im Symcon-Vollbackup.
 - **MQTT 5 Client** stellt die ausgehandelten Broker-Grenzen für QoS, Paketgröße, Empfangsfenster und gespeicherte Nachrichten über `MOSQ5_GetBrokerCapabilities` bereit.
 - **MQTT 5 Client** stellt über `MOSQ5_GetZigbeeBridgeTopics` die Basistopics bereit, die der Client in seiner aktuellen Sitzung als online empfangen hat.
 

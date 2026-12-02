@@ -71,10 +71,10 @@ Anschließend verwaltet die Instanz ihre eigenen Kopien der Programme, der Passw
 ## Betrieb
 
 - Die Betriebsübersicht zeigt die installierte Mosquitto-Version, die gespeicherte Autostart-Einstellung und die aktiven Anschlussdaten.
-- **MQTT-Verbindung testen** verbindet sich vom Symcon-Server aus mit dem aktiven Broker. Gib für einen Test mit Anmeldung Benutzername und Passwort ein. Lasse beide Felder leer, um anonymen Zugriff zu testen. Das Ergebnis unterscheidet eine erfolgreiche Verbindung, einen nicht erreichbaren MQTT-Port und eine abgelehnte Anmeldung. Das Modul speichert das Testpasswort nicht.
+- **MQTT-Verbindung testen** verbindet sich vom Symcon-Server aus mit dem aktiven Broker. Gib für einen Test mit Anmeldung Benutzername und Passwort ein. Lasse beide Felder leer, um anonymen Zugriff zu testen. Das Ergebnis unterscheidet einen nicht erreichbaren Port, einen TLS-Fehler und eine abgelehnte MQTT-Anmeldung. Bei TLS vergleicht der Test zuerst das vom Broker vorgelegte Zertifikat mit dem aktiven importierten Zertifikat. Das Modul speichert das Testpasswort nicht.
 - **MQTT-Zugangsdaten festlegen** speichert ein Benutzerkonto. Der Name darf bis zu 64 Zeichen aus Buchstaben, Ziffern und `_.@-` enthalten und beginnt ohne Bindestrich. Das Passwort besteht aus 12 bis 128 druckbaren ASCII-Zeichen ohne Leerzeichen am Anfang oder Ende. Solange kein Konto eingerichtet ist, erlaubt der Broker lokale Verbindungen ohne Anmeldung. Ein gespeichertes Konto gilt nach dem Anwenden auch für lokale Verbindungen.
 - Mosquitto prüft beim Zustellen gespeicherter Retain-Nachrichten weiterhin die Berechtigung des ursprünglichen Absenders. Zuvor anonym gesendete Retain-Nachrichten können nach Aktivierung der Anmeldung ausbleiben. Der Absender kann sie mit dem neuen Konto erneut veröffentlichen. [Mosquitto-Konfiguration](https://mosquitto.org/man/mosquitto-conf-5.html)
-- Mit aktiviertem LAN-Zugriff lauscht der Broker auf allen IPv4-Schnittstellen. Der MQTT-Port verwendet unverschlüsseltes TCP. Die Erreichbarkeit hängt von der Firewall des Systems ab.
+- Mit aktiviertem LAN-Zugriff lauscht der Broker auf allen IPv4-Schnittstellen. Die Erreichbarkeit hängt von der Firewall des Systems ab.
 - **Starten / Konfiguration anwenden** startet den Broker oder übernimmt gespeicherte Änderungen durch einen Neustart. Bei unveränderter Konfiguration läuft der Broker weiter.
 - **Mosquitto beim Start von Symcon starten** aktiviert den Start beim Hochfahren des Symcon-Dienstes. Die Einstellung ist anfangs aus.
 - Auf dem Raspberry Pi und der SymBox sind Ports von 1024 bis 65535 verfügbar. Die Installation benötigt Zugriff auf Docker Hub. Die Instanz lädt die Broker-Dateien von dort und betreibt Mosquitto als eigenen lokalen Prozess.
@@ -82,6 +82,14 @@ Anschließend verwaltet die Instanz ihre eigenen Kopien der Programme, der Passw
 - **Status aktualisieren** prüft den aktuellen Prozesszustand. Bei einem Bibliotheksupdate über Module Control wird der Broker geordnet gestoppt. Anschließend kann er wieder gestartet werden.
 
 Läuft auf dem Raspberry Pi oder unter SymOS nach einem Bibliotheksupdate noch ein Broker aus der vorherigen Version, verwende einmal **Stoppen** und anschließend **Starten / Konfiguration anwenden**. So kann Symcon bei einem unerwarteten Dienstende seine Ports auch bei weiterlaufendem Broker erneut öffnen.
+
+## TLS am MQTT-Port
+
+1. Lege das Serverzertifikat samt benötigter Zertifikatskette und den passenden unverschlüsselten privaten Schlüssel als PEM-Dateien auf dem Symcon-Host ab. Wähle **TLS für eingehende MQTT-Verbindungen** und **Broker-TLS-Dateien importieren**. Gib beide absoluten Pfade an.
+2. Aktiviere **TLS am MQTT-Port verwenden**, übernimm die Einstellungen und wähle **Starten / Konfiguration anwenden**. Der konfigurierte Port erwartet danach TLS. Verwende bei Clients einen Hostnamen oder eine IP-Adresse aus dem Zertifikat und hinterlege bei Bedarf die zugehörige CA.
+3. Prüfe die Verbindung über **MQTT-Verbindung testen**. Der Test verwendet den tatsächlich aktiven Anschluss. Benutzername und Passwort richtest du über **MQTT-Zugangsdaten festlegen** ein.
+
+Zum Erneuern importierst du das neue Zertifikat und den Schlüssel und wendest sie über **Starten / Konfiguration anwenden** an. Scheitert der Start beim Wechsel an einem laufenden Broker, startet die bisherige Konfiguration mit ihrem Zertifikat. Der neue Import bleibt für die Korrektur gespeichert.
 
 ## Wartung
 
@@ -97,7 +105,11 @@ Läuft auf dem Raspberry Pi oder unter SymOS nach einem Bibliotheksupdate noch e
 3. Erfordert Broker B eine Anmeldung, hinterlege dessen Benutzernamen und Passwort auf Broker A über **Bridge-Zugangsdaten setzen** für `BrokerB`. Beide Felder leer lassen, um gespeicherte Zugangsdaten zu entfernen. Hinterlege sie bei einem Wechsel des Zielhosts oder Zielports erneut.
 4. Klicke auf Broker A auf **Starten / Konfiguration anwenden**. Mosquitto verbindet sich automatisch mit Broker B und stellt nach einem Ausfall die Verbindung wieder her.
 
-Für einen bidirektionalen Streckensatz genügt die Konfiguration auf Broker A. Weitere Filter für dasselbe Ziel erhalten denselben Bridge-Namen. Für zusätzliche Ziele verwende eigene Namen. Die Richtungen beziehen sich auf den Broker, auf dem du die Regel speicherst. Optionale lokale und entfernte Präfixe übersetzen die Topic-Pfade. Bei `sensor/#`, lokalem Präfix `a/` und entferntem Präfix `b/` wird beispielsweise `a/sensor/temperatur` zu `b/sensor/temperatur`. Die Bridge verwendet MQTT 5 über TCP. Bei zwei Instanzen auf demselben System bleibt der Verkehr mit `127.0.0.1` auf diesem System. [Mosquitto-Bridge-Konfiguration](https://mosquitto.org/man/mosquitto-conf-5.html)
+Für einen bidirektionalen Streckensatz genügt die Konfiguration auf Broker A. Weitere Filter für dasselbe Ziel erhalten denselben Bridge-Namen. Für zusätzliche Ziele verwende eigene Namen. Die Richtungen beziehen sich auf den Broker, auf dem du die Regel speicherst. Optionale lokale und entfernte Präfixe übersetzen die Topic-Pfade. Bei `sensor/#`, lokalem Präfix `a/` und entferntem Präfix `b/` wird beispielsweise `a/sensor/temperatur` zu `b/sensor/temperatur`. Bei zwei Instanzen auf demselben System bleibt der Verkehr mit `127.0.0.1` auf diesem System.
+
+Für eine verschlüsselte Bridge speicherst du zuerst die Regel mit dem TLS-Port des Zielbrokers. Dann importierst du unter **Bridge-TLS einrichten** das PEM-Zertifikat der vertrauenswürdigen CA oder ein CA-Bundle für diesen Bridge-Namen. Fordert das Ziel ein Client-Zertifikat, importiere dazu dessen PEM-Zertifikat und den passenden unverschlüsselten PEM-Schlüssel. Wende die Konfiguration an. Mosquitto prüft das Zielzertifikat und den Zielhost. Verwende `127.0.0.1` als TLS-Ziel, wenn diese IP-Adresse im Zertifikat eingetragen ist.
+
+Die TLS-Dateien sind an den Bridge-Namen und das gespeicherte Ziel gebunden. Importiere sie erneut, wenn sich Host oder Port ändern. Über **TLS für die Bridge entfernen** kannst du die Bridge wieder für einen unverschlüsselten Zielanschluss konfigurieren. [Mosquitto-Bridge-Konfiguration](https://mosquitto.org/man/mosquitto-conf-5.html)
 
 ## Datensicherung
 
@@ -105,7 +117,9 @@ Verwende ein vollständiges Symcon-Backup für die Wiederherstellung auf derselb
 
 Stoppe Mosquitto vor dem Backup über **Stoppen**, damit der Broker seine Datenbank auf den aktuellen Stand schreibt. Erstelle und spiele das Vollbackup nach der Anleitung für dein System ein. Bei aktiviertem Autostart startet der wiederhergestellte Broker mit Symcon. [Backup erstellen](https://www.symcon.de/de/service/dokumentation/datensicherung/backup-erstellen/) · [Backup einspielen](https://www.symcon.de/de/service/dokumentation/datensicherung/backup-einspielen/)
 
-Erstelle das ZIP unter Windows mit erhöhten Administratorrechten. Beim Symcon-Start setzt das Modul den NTFS-Schutz des Broker-Ordners, der Passwort-Hashdatei, der Konfigurationsdatei und der MQTT-Datenbank wieder. Das gilt auch bei ausgeschaltetem Broker-Autostart.
+Die importierten Zertifikate, CA-Dateien und privaten Schlüssel liegen als geschützte Kopien im Instanzordner. Das Vollbackup enthält sie zusammen mit den TLS-Einstellungen. Nach dem Restore verwendet der Broker diese Kopien unabhängig von den ursprünglichen Importpfaden. Das Vollbackup enthält private Schlüssel und ist entsprechend vertraulich zu behandeln.
+
+Erstelle das ZIP unter Windows mit erhöhten Administratorrechten. Beim Symcon-Start setzt das Modul den NTFS-Schutz des Broker-Ordners, der Passwort-Hashdatei, der Konfigurationsdatei, der MQTT-Datenbank und der TLS-Dateien wieder. Das gilt auch bei ausgeschaltetem Broker-Autostart.
 
 Mosquitto benötigt das Passwort eines Bridge-Ziels für die Anmeldung im Original. Die Symcon-Einstellungen und die geschützte Broker-Konfigurationsdatei enthalten es daher im Klartext. Beide gehören zum Vollbackup. Behandle das Backup entsprechend vertraulich.
 

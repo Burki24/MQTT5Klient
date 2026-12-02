@@ -533,9 +533,96 @@ function checkBrokerBridge(array $definition, int $first, int $firstPort, #[Sens
             fclose($firstSocket);
             fclose($secondSocket);
         }
+        checkBrokerTls($first, $firstPort, $second, $secondPort, $directory, $password);
     } finally {
         IPS_RequestAction($second, 'Stop', 0);
         IPS_DeleteInstance($second);
         resetTestDirectory($directory);
     }
+}
+
+function createTlsFixture(string $directory, string $name): array
+{
+    $config = $directory . '/' . $name . '.cnf';
+    file_put_contents($config, "[req]\ndistinguished_name=dn\n[dn]\n[extensions]\nsubjectAltName=IP:127.0.0.1\n");
+    $options = ['config' => $config, 'private_key_bits' => 2048, 'digest_alg' => 'sha256', 'x509_extensions' => 'extensions'];
+    $key = openssl_pkey_new($options);
+    check($key !== false, 'The fixture TLS private key could not be generated.');
+    $request = openssl_csr_new(['commonName' => 'localhost'], $key, $options);
+    check($request !== false, 'The fixture TLS certificate request failed.');
+    $certificate = openssl_csr_sign($request, null, $key, 1, $options, random_int(1, PHP_INT_MAX));
+    check($certificate !== false, 'The fixture TLS certificate could not be signed.');
+    $paths = ['certificate' => $directory . '/' . $name . '.crt', 'key' => $directory . '/' . $name . '.key'];
+    check(openssl_pkey_export_to_file($key, $paths['key'], null, $options) && openssl_x509_export_to_file($certificate, $paths['certificate']), 'The fixture TLS files could not be written.');
+    return $paths;
+}
+
+function checkBrokerTls(int $first, int $firstPort, int $second, int $secondPort, string $directory, #[SensitiveParameter] string $password): void
+{
+    $server = createTlsFixture($directory, 'server');
+    $untrusted = createTlsFixture($directory, 'untrusted');
+    $firstDirectory = rtrim(IPS_GetKernelDir(), '/\\') . '/MosquittoBroker/' . $first;
+    $action = static function (int $instance, string $name, array $value): void
+    {
+        IPS_RequestAction($instance, $name, json_encode($value, JSON_THROW_ON_ERROR));
+    };
+    $action($first, 'ImportListenerTls', $server);
+    IPS_SetProperty($first, 'UseTLS', true);
+    IPS_ApplyChanges($first);
+    IPS_RequestAction($first, 'Start', 0);
+    check(statusIs($first, IS_ACTIVE), 'The TLS listener did not start.');
+    check(mqttConnectionTest($first, 'mqtt-test', $password) === 'MQTT connection successful.', 'The console must test the active TLS listener.');
+    check(mqttConnectionTest($first, 'mqtt-test', 'wrong-test-password') === 'The MQTT port is reachable, but the broker rejected the login.', 'TLS test must distinguish an authentication rejection.');
+    $applied = file_get_contents($firstDirectory . '/mosquitto.conf');
+    check(!str_contains($applied, $server['key']) && strlen($applied) > 0, 'The applied configuration must use the managed certificate and key, independent of the import source.');
+
+    $firstSocket = mqttConnect($firstPort, 5, 'mqtt-test', $password, caFile: $server['certificate']);
+    $secondSocket = null;
+    try {
+        $topic = 'tls-bridge/' . bin2hex(random_bytes(5));
+        $route = ['Name' => 'peer', 'Host' => '127.0.0.1', 'Port' => $firstPort, 'Direction' => 'out', 'QoS' => 1, 'Topic' => $topic . '/#'];
+        IPS_SetProperty($second, 'Bridges', json_encode([$route], JSON_THROW_ON_ERROR));
+        IPS_ApplyChanges($second);
+        $action($second, 'ImportBridgeTls', ['name' => 'peer', 'ca' => $untrusted['certificate']]);
+        IPS_RequestAction($second, 'Start', 0);
+        check(statusIs($second, IS_ACTIVE), 'A bridge handshake error must leave the local listener available.');
+        sendPacket($firstSocket, 0x82, "\0\x01\0" . mqttString($topic . '/#') . "\0");
+        check(readPacket($firstSocket)[0] === 0x90, 'The TLS subscriber did not subscribe.');
+        $secondSocket = mqttConnect($secondPort, 5);
+        sendPacket($secondSocket, 0x30, mqttString($topic . '/untrusted') . "\0untrusted");
+        $read = [$firstSocket];
+        $write = $errors = null;
+        check(stream_select($read, $write, $errors, 2) === 0, 'A bridge must reject a server whose certificate is not trusted.');
+        fclose($secondSocket);
+        $secondSocket = null;
+        $action($second, 'ImportBridgeTls', ['name' => 'peer', 'ca' => $server['certificate'], ...$untrusted]);
+        IPS_RequestAction($second, 'Start', 0);
+        check(statusIs($second, IS_ACTIVE), 'A bridge with an imported CA and certificate pair failed to start.');
+        $secondSocket = mqttConnect($secondPort, 5);
+        $published = false;
+        $deadline = microtime(true) + 10;
+        do {
+            sendPacket($secondSocket, 0x30, mqttString($topic . '/trusted') . "\0trusted");
+            $read = [$firstSocket];
+            $write = $errors = null;
+            if (stream_select($read, $write, $errors, 0, 250000) === 1) {
+                $published = readPacket($firstSocket)[1] === mqttString($topic . '/trusted') . "\0trusted";
+            }
+        } while (!$published && microtime(true) < $deadline);
+        check($published, 'The TLS bridge did not deliver the authenticated publication.');
+        IPS_SetProperty($second, 'Bridges', json_encode([['Host' => 'localhost'] + $route], JSON_THROW_ON_ERROR));
+        IPS_ApplyChanges($second);
+        check(statusIs($second, 204), 'Changing a TLS bridge target must require a new import and must not downgrade the active route to TCP.');
+    } finally {
+        fclose($firstSocket);
+        if (is_resource($secondSocket)) {
+            fclose($secondSocket);
+        }
+    }
+
+    ob_start();
+    $action($first, 'ImportListenerTls', ['certificate' => $server['certificate'], 'key' => $untrusted['key']]);
+    $message = ob_get_clean();
+    check(str_contains($message, 'must match') && file_get_contents($firstDirectory . '/mosquitto.conf') === $applied, 'The mismatched key must be rejected before the active TLS settings are touched.');
+    check(mqttConnectionTest($first, 'mqtt-test', $password) === 'MQTT connection successful.', 'The former TLS listener must remain available after an invalid import.');
 }

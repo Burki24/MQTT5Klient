@@ -64,7 +64,7 @@ class MosquittoBroker extends IPSModuleStrict
         $action = in_array($Ident, [
             'InspectWindowsBroker', 'InspectRaspberryPiBroker', 'InspectSymOsBroker', 'AdoptWindowsBroker', 'AdoptRaspberryPiBroker',
             'AdoptSymOsBroker', 'Install', 'InstallAndStart', 'RunInstall', 'Repair', 'Update', 'RunMaintenance', 'CheckPort', 'TestConnection',
-            'SaveCredentials', 'SaveBridgeCredentials', 'Start', 'StartOnBoot', 'Stop', 'CheckBroker'
+            'SaveCredentials', 'SaveBridgeCredentials', 'ImportListenerTls', 'ImportBridgeTls', 'RemoveBridgeTls', 'Start', 'StartOnBoot', 'Stop', 'CheckBroker'
         ], true) ? $Ident : 'Unbekannt';
         $this->DebugFlowCall(__FUNCTION__, __LINE__, fn () => $this->executeAction($Ident, $Value), true, ['Aktion' => $action]);
     }
@@ -74,13 +74,14 @@ class MosquittoBroker extends IPSModuleStrict
         $directory = rtrim(IPS_GetKernelDir(), '/\\') . '/MosquittoBroker/' . $this->InstanceID;
         $bridges = $this->ReadPropertyString('Bridges');
         $credentials = $this->ReadAttributeString('BridgeCredentials');
+        $tls = ['enabled' => $this->ReadPropertyBoolean('UseTLS')] + $this->tlsMaterial();
         if (WindowsBroker::isSupported()) {
-            return new WindowsBroker($directory, $bridges, $credentials);
+            return new WindowsBroker($directory, $bridges, $credentials, $tls);
         }
         if (PHP_OS_FAMILY === 'Linux') {
             [$platform, $architecture] = $this->linuxTarget();
             if (LinuxBroker::isSupported($platform, $architecture)) {
-                return new LinuxBroker($directory, $architecture, $bridges, $credentials, $platform);
+                return new LinuxBroker($directory, $architecture, $bridges, $credentials, $platform, $tls);
             }
         }
         return null;
@@ -97,10 +98,12 @@ class MosquittoBroker extends IPSModuleStrict
         parent::Create();
         $this->RegisterPropertyInteger('Port', 1883);
         $this->RegisterPropertyBoolean('AllowLan', false);
+        $this->RegisterPropertyBoolean('UseTLS', false);
         $this->RegisterPropertyBoolean('AutoStart', false);
         $this->RegisterPropertyString('Bridges', '[]');
         $this->RegisterPropertyString('SymOSImportFolder', 'Broker');
         $this->RegisterAttributeString('BridgeCredentials', '{}');
+        $this->RegisterAttributeString('TlsMaterial', '{}');
         $this->RegisterAttributeBoolean('StartAfterInstall', false);
         $this->RegisterAttributeString('MaintenanceAction', '');
         $this->RegisterAttributeString('ErrorHistory', '[]');
@@ -131,6 +134,9 @@ class MosquittoBroker extends IPSModuleStrict
                     break;
                 case 'ActiveConnection':
                     $field['caption'] = $this->activeConnectionCaption($broker);
+                    break;
+                case 'ListenerTlsStatus':
+                    $field['caption'] = $this->listenerTlsCaption();
                     break;
                 case 'InstallAndStartButton':
                     $field['visible'] = $broker !== null && $version === null && !$broker->hasRuntime();
@@ -197,7 +203,9 @@ class MosquittoBroker extends IPSModuleStrict
 
     private function executeAction(string $Ident, #[SensitiveParameter] mixed $Value): void
     {
-        if (is_string($Value) && in_array($Ident, ['CheckPort', 'InstallAndStart', 'TestConnection', 'SaveCredentials', 'SaveBridgeCredentials'], true)) {
+        if (is_string($Value) && in_array($Ident, [
+            'CheckPort', 'InstallAndStart', 'TestConnection', 'SaveCredentials', 'SaveBridgeCredentials', 'ImportListenerTls', 'ImportBridgeTls'
+        ], true)) {
             $parameters = json_decode($Value, true);
             $Value = is_array($parameters) ? $parameters : null;
         }
@@ -423,8 +431,18 @@ class MosquittoBroker extends IPSModuleStrict
                     $broker = $this->broker();
                     break;
 
+                case 'ImportListenerTls':
+                case 'ImportBridgeTls':
+                case 'RemoveBridgeTls':
+                    $this->saveTlsMaterial($broker, $Ident, $Value);
+                    $broker = $this->broker();
+                    $broker->pruneTlsFiles();
+                    $this->UpdateFormField('ListenerTlsStatus', 'caption', $this->listenerTlsCaption());
+                    $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'TLS-Material der Broker-Instanz geändert.', ['Aktion' => $Ident]);
+                    break;
+
                 case 'StartOnBoot':
-                    if ($broker instanceof WindowsBroker) {
+                    if ($broker instanceof WindowsBroker || $broker->hasTlsFiles()) {
                         $broker->restoreDataPermissions();
                     }
                     if ($this->ReadPropertyBoolean('AutoStart') && $broker->isInstalled()) {
@@ -539,6 +557,47 @@ class MosquittoBroker extends IPSModuleStrict
         $this->SetStatus($running ? IS_ACTIVE : IS_INACTIVE);
     }
 
+    private function tlsMaterial(): array
+    {
+        $material = json_decode($this->ReadAttributeString('TlsMaterial'), true);
+        return is_array($material) && is_array($material['listener'] ?? []) && is_array($material['bridges'] ?? [])
+            ? $material : ['invalid' => true];
+    }
+
+    private function listenerTlsCaption(): string
+    {
+        return $this->Translate(isset($this->tlsMaterial()['listener']['certificate'])
+            ? 'Broker certificate and key have been imported.' : 'Import a certificate and key to enable TLS on this MQTT port.');
+    }
+
+    private function saveTlsMaterial(Broker $broker, string $action, #[SensitiveParameter] mixed $value): void
+    {
+        $material = $this->tlsMaterial();
+        if (isset($material['invalid'])) {
+            throw new RuntimeException('The saved TLS settings could not be read.');
+        }
+        if ($action === 'RemoveBridgeTls') {
+            $name = BridgeConfiguration::name($value);
+            unset($material['bridges'][$name]);
+        } elseif (!is_array($value)) {
+            throw new RuntimeException('Enter the absolute paths of readable PEM files on the Symcon host.');
+        } elseif ($action === 'ImportListenerTls') {
+            $material['listener'] = $broker->importTls($value, false);
+        } else {
+            $name = BridgeConfiguration::name($value['name'] ?? null);
+            $settings = $this->ReadPropertyString('Bridges');
+            BridgeConfiguration::render($settings, '{}', $this->ReadPropertyInteger('Port'), (string) $this->InstanceID);
+            $routes = json_decode($settings, true, flags: JSON_THROW_ON_ERROR);
+            $route = array_search($name, array_column($routes, 'Name'), true);
+            if ($route === false) {
+                throw new RuntimeException('Save a rule with this bridge name before importing TLS files.');
+            }
+            $target = BridgeConfiguration::target($routes[$route]['Host'], $routes[$route]['Port']);
+            $material['bridges'][$name] = $broker->importTls($value, true) + ['target' => $target];
+        }
+        $this->WriteAttributeString('TlsMaterial', json_encode((object) $material, JSON_THROW_ON_ERROR));
+    }
+
     private function updateMaintenanceAvailability(Broker $broker, ?string $version): void
     {
         $this->UpdateFormField('BrokerOverview', 'caption', $this->overviewCaption($version));
@@ -575,7 +634,9 @@ class MosquittoBroker extends IPSModuleStrict
             return $this->Translate('No active MQTT connection.');
         }
         $port = $listener['port'];
-        $endpoints = ["127.0.0.1:$port"];
+        $tls = ($listener['certificate'] ?? null) !== null;
+        $scheme = $tls ? 'mqtts://' : '';
+        $endpoints = ["{$scheme}127.0.0.1:$port"];
         if ($listener['address'] === '0.0.0.0') {
             foreach (@net_get_interfaces() ?: [] as $interface) {
                 if (!($interface['up'] ?? false)) {
@@ -585,11 +646,11 @@ class MosquittoBroker extends IPSModuleStrict
                     $ip = $address['address'] ?? '';
                     if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false
                         && !str_starts_with($ip, '127.') && $ip !== '0.0.0.0') {
-                        $endpoints[] = "$ip:$port";
+                        $endpoints[] = "$scheme$ip:$port";
                     }
                 }
             }
-            if (count($endpoints) === 1) {
+            if (!$tls && count($endpoints) === 1) {
                 return sprintf($this->Translate('Active MQTT connection: %s. For LAN clients, use the Symcon server IP address and port %d.'), $endpoints[0], $port);
             }
         }
@@ -610,18 +671,19 @@ class MosquittoBroker extends IPSModuleStrict
     private function rememberError(string $operation, string $message): void
     {
         $action = match ($operation) {
-            'Install', 'InstallAndStart', 'RunInstall' => 'Installation',
-            'Start'                                    => 'Start / apply configuration',
-            'StartOnBoot'                              => 'Autostart',
-            'Stop'                                     => 'Stop',
-            'Repair'                                   => 'Repair Mosquitto',
-            'Update'                                   => 'Update Mosquitto',
-            'AdoptWindowsBroker'                       => 'Adopt existing Windows broker',
-            'AdoptRaspberryPiBroker'                   => 'Adopt existing Raspberry Pi broker',
-            'AdoptSymOsBroker'                         => 'Adopt existing SymOS broker',
-            'SaveCredentials'                          => 'Save credentials',
-            'Configuration'                            => 'Configuration',
-            default                                    => 'Broker status'
+            'Install', 'InstallAndStart', 'RunInstall'                => 'Installation',
+            'Start'                                                   => 'Start / apply configuration',
+            'StartOnBoot'                                             => 'Autostart',
+            'Stop'                                                    => 'Stop',
+            'Repair'                                                  => 'Repair Mosquitto',
+            'Update'                                                  => 'Update Mosquitto',
+            'AdoptWindowsBroker'                                      => 'Adopt existing Windows broker',
+            'AdoptRaspberryPiBroker'                                  => 'Adopt existing Raspberry Pi broker',
+            'AdoptSymOsBroker'                                        => 'Adopt existing SymOS broker',
+            'SaveCredentials'                                         => 'Save credentials',
+            'ImportListenerTls', 'ImportBridgeTls', 'RemoveBridgeTls' => 'TLS configuration',
+            'Configuration'                                           => 'Configuration',
+            default                                                   => 'Broker status'
         };
         $history = $this->errorHistory();
         if (($history[0]['action'] ?? null) === $action && ($history[0]['message'] ?? null) === $message) {

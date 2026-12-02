@@ -29,6 +29,51 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "TLS for incoming MQTT connections",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "UseTLS",
+                    "caption": "Use TLS on the MQTT port"
+                },
+                {
+                    "type": "Label",
+                    "name": "ListenerTlsStatus",
+                    "caption": "Import a certificate and key to enable TLS on this MQTT port."
+                },
+                {
+                    "type": "PopupButton",
+                    "caption": "Import broker TLS files",
+                    "popup": {
+                        "caption": "Import broker TLS files",
+                        "items": [
+                            {
+                                "type": "Label",
+                                "caption": "Enter the absolute paths of readable PEM files on the Symcon host."
+                            },
+                            {
+                                "type": "ValidationTextBox",
+                                "name": "ListenerTlsCertificate",
+                                "caption": "Server certificate or full chain"
+                            },
+                            {
+                                "type": "ValidationTextBox",
+                                "name": "ListenerTlsKey",
+                                "caption": "Unencrypted PEM private key"
+                            }
+                        ],
+                        "buttons": [
+                            {
+                                "caption": "Import TLS files",
+                                "onClick": "IPS_RequestAction($id, 'ImportListenerTls', json_encode(['certificate' => $ListenerTlsCertificate, 'key' => $ListenerTlsKey]));"
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "MQTT 5 bridges",
             "items": [
                 {
@@ -202,6 +247,49 @@
         }
     ],
     "actions": [
+        {
+            "type": "PopupButton",
+            "caption": "Set bridge TLS",
+            "popup": {
+                "caption": "TLS for the target broker",
+                "items": [
+                    {
+                        "type": "Label",
+                        "caption": "Save the bridge rule first. Import its trusted CA and both client files if the target requires a client certificate."
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "BridgeTlsName",
+                        "caption": "Bridge name"
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "BridgeTlsCA",
+                        "caption": "Trusted CA certificate or bundle"
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "BridgeTlsCertificate",
+                        "caption": "Client certificate (optional)"
+                    },
+                    {
+                        "type": "ValidationTextBox",
+                        "name": "BridgeTlsKey",
+                        "caption": "Unencrypted client private key (optional)"
+                    }
+                ],
+                "buttons": [
+                    {
+                        "caption": "Import TLS files",
+                        "onClick": "IPS_RequestAction($id, 'ImportBridgeTls', json_encode(['name' => $BridgeTlsName, 'ca' => $BridgeTlsCA, 'certificate' => $BridgeTlsCertificate, 'key' => $BridgeTlsKey]));"
+                    },
+                    {
+                        "caption": "Remove bridge TLS",
+                        "onClick": "IPS_RequestAction($id, 'RemoveBridgeTls', $BridgeTlsName);"
+                    }
+                ]
+            }
+        },
         {
             "type": "PopupButton",
             "caption": "Set bridge credentials",

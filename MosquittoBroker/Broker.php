@@ -11,6 +11,7 @@ use RuntimeException;
 use Throwable;
 
 require_once __DIR__ . '/BridgeConfiguration.php';
+require_once __DIR__ . '/TlsConfiguration.php';
 
 abstract class Broker
 {
@@ -20,7 +21,8 @@ abstract class Broker
         protected readonly string $directory,
         private readonly string $bridges = '[]',
         #[\SensitiveParameter]
-        private readonly string $bridgeCredentials = '{}'
+        private readonly string $bridgeCredentials = '{}',
+        private readonly array $tls = []
     ) {
     }
 
@@ -185,6 +187,68 @@ abstract class Broker
         return is_file($this->directory . '/credentials');
     }
 
+    public function restoreDataPermissions(): void
+    {
+        if (is_dir($this->directory)) {
+            $this->prepareDirectory();
+        }
+    }
+
+    public function hasTlsFiles(): bool
+    {
+        return $this->tlsFiles() !== [];
+    }
+
+    public function importTls(array $paths, bool $bridge): array
+    {
+        $files = TlsConfiguration::import($paths, $bridge);
+        if (!$this->directoryExists($this->directory)) {
+            $this->makeDirectory($this->directory);
+        }
+        $this->prepareDirectory();
+        $profile = [];
+        foreach ($files as $type => $contents) {
+            $name = TlsConfiguration::fileName($contents);
+            $path = $this->directory . '/' . $name;
+            if (is_link($path)) {
+                throw new RuntimeException('The broker configuration could not be protected.');
+            }
+            if (!is_file($path) || @hash_file('sha256', $path) !== hash('sha256', $contents)) {
+                $this->writeFile($path, $contents);
+            }
+            $profile[$type] = $name;
+        }
+        return $profile;
+    }
+
+    public function pruneTlsFiles(): void
+    {
+        // The maintenance journal can still refer to the former configuration until recovery completes.
+        if (file_exists($this->maintenanceDirectory())) {
+            return;
+        }
+        $applied = $this->appliedConfiguration();
+        if ($applied === null && file_exists($this->directory . '/mosquitto.conf')) {
+            return;
+        }
+        $used = TlsConfiguration::namesInConfiguration($applied ?? '');
+        foreach ([$this->tls['listener'] ?? [], ...array_values($this->tls['bridges'] ?? [])] as $profile) {
+            if (!is_array($profile)) {
+                return;
+            }
+            foreach ($profile as $name) {
+                if (TlsConfiguration::isFileName($name)) {
+                    $used[] = $name;
+                }
+            }
+        }
+        foreach ($this->tlsFiles() as $path) {
+            if (!in_array(basename($path), $used, true)) {
+                @unlink($path);
+            }
+        }
+    }
+
     public function saveCredentials(string $username, #[\SensitiveParameter] string $password): void
     {
         if (!$this->isInstalled()) {
@@ -219,6 +283,9 @@ abstract class Broker
     public function configuration(int $port, bool $allowLan): string
     {
         $this->validatePort($port);
+        if (isset($this->tls['invalid'])) {
+            throw new RuntimeException('The saved TLS settings could not be read.');
+        }
 
         $credentials = $this->hasCredentials() ? @hash_file('sha256', $this->directory . '/credentials') : null;
         if ($credentials === false) {
@@ -233,7 +300,20 @@ abstract class Broker
         $config .= $credentials === null ? "allow_anonymous true\n" : "allow_anonymous false\n"
             . $this->passwordConfiguration()
             . "# Credentials SHA-256: $credentials\n";
-        return $config . BridgeConfiguration::render($this->bridges, $this->bridgeCredentials, $port, basename($this->directory));
+        if ($this->tls['enabled'] ?? false) {
+            if (!extension_loaded('openssl')) {
+                throw new RuntimeException('TLS setup and verification require the PHP OpenSSL extension.');
+            }
+            $config .= TlsConfiguration::listener($this->tls['listener'] ?? [], $this->directory);
+        }
+        return $config . BridgeConfiguration::render(
+            $this->bridges,
+            $this->bridgeCredentials,
+            $port,
+            basename($this->directory),
+            $this->tls['bridges'] ?? [],
+            $this->directory
+        );
     }
 
     public function appliedConfiguration(): ?string
@@ -267,12 +347,11 @@ abstract class Broker
         if ($listener === null || !$this->isRunning()) {
             return 'The MQTT port of this broker is unreachable.';
         }
-        $socket = @stream_socket_client('tcp://127.0.0.1:' . $listener['port'], $code, $error, 1.0);
-        if ($socket === false) {
-            return 'The MQTT port of this broker is unreachable.';
+        [$socket, $failure] = $this->openListener($listener);
+        if ($socket === null) {
+            return $failure;
         }
         try {
-            stream_set_timeout($socket, 2);
             $packet = $this->connectionTestPacket($username, $password);
             $response = @fwrite($socket, $packet) === strlen($packet) ? @stream_get_contents($socket, 4) : false;
             if ($response === false || strlen($response) !== 4 || !str_starts_with($response, "\x20\x02\x00")) {
@@ -300,6 +379,9 @@ abstract class Broker
         $config = $this->configuration($port, $allowLan);
         $previous = $this->appliedConfiguration();
         $running = $this->isRunning();
+        if ($running && $previous === null) {
+            throw new RuntimeException('The active broker configuration could not be read before applying the changes.');
+        }
         if ($running && $config === $previous) {
             return;
         }
@@ -313,24 +395,39 @@ abstract class Broker
         }
         try {
             $this->writeFile($this->directory . '/mosquitto.conf', $config);
-            $this->launch($port);
+            $this->launchConfigured($config, $port);
         } catch (RuntimeException $error) {
             $this->stop();
             if ($running && $previous !== null && $previousPort !== null) {
                 try {
                     $this->writeFile($this->directory . '/mosquitto.conf', $previous);
-                    $this->launch($previousPort);
+                    $this->launchConfigured($previous, $previousPort);
                 } catch (RuntimeException) {
                     throw new RuntimeException('The new configuration failed and the previous broker could not be restarted.');
                 }
             }
             throw $error;
         }
+        $this->pruneTlsFiles();
     }
 
     abstract protected function runtimeFiles(): array;
 
     abstract protected function prepareDirectory(): void;
+
+    protected function tlsFiles(): array
+    {
+        if (!$this->directoryExists($this->directory)) {
+            return [];
+        }
+        $files = [];
+        foreach (new FilesystemIterator($this->directory) as $entry) {
+            if (TlsConfiguration::isFileName($entry->getFilename())) {
+                $files[] = $entry->getPathname();
+            }
+        }
+        return $files;
+    }
 
     abstract protected function extractRuntime(string $work, string $runtime): void;
 
@@ -499,7 +596,7 @@ abstract class Broker
             if (@file_put_contents($temporary, $contents) !== strlen($contents)) {
                 throw new RuntimeException('A broker configuration file could not be saved.');
             }
-            if (basename($path) === 'mosquitto.conf') {
+            if (basename($path) === 'mosquitto.conf' || TlsConfiguration::isFileName(basename($path))) {
                 $this->protectConfiguration($temporary);
             }
             if (!@rename($temporary, $path)) {
@@ -573,7 +670,7 @@ abstract class Broker
             $swapped = true;
             if ($config !== null && $port !== null) {
                 $this->writeFile($this->directory . '/mosquitto.conf', $config);
-                $this->launch($port);
+                $this->launchConfigured($config, $port);
             }
             // Moving the journal out of its fixed location commits the replacement.
             if (!@rename($journal, $work . '/completed')) {
@@ -587,7 +684,7 @@ abstract class Broker
                     if ($this->appliedConfiguration() === null) {
                         $this->writeFile($this->directory . '/mosquitto.conf', $config);
                     }
-                    $this->launch($port);
+                    $this->launchConfigured($this->appliedConfiguration() ?? $config, $port);
                 }
             } catch (Throwable $recoveryError) {
                 throw new RuntimeException('Broker maintenance failed and the previous broker could not be restored or started.', 0, $recoveryError);
@@ -665,7 +762,52 @@ abstract class Broker
         if ($configuration === null || preg_match('/^listener (\d+) (127\.0\.0\.1|0\.0\.0\.0)\r?$/m', $configuration, $match) !== 1) {
             return null;
         }
-        return ['port' => (int) $match[1], 'address' => $match[2]];
+        return ['port' => (int) $match[1], 'address' => $match[2], 'certificate' => TlsConfiguration::listenerCertificate($configuration)];
+    }
+
+    private function launchConfigured(string $configuration, int $port): void
+    {
+        $listener = $this->configurationListener($configuration);
+        if (TlsConfiguration::namesInConfiguration($configuration) !== []) {
+            $this->prepareDirectory();
+        }
+        $this->launch($port);
+        if (($listener['certificate'] ?? null) !== null) {
+            [$socket, $failure] = $this->openListener($listener);
+            if ($socket === null) {
+                throw new RuntimeException($failure);
+            }
+            fclose($socket);
+        }
+    }
+
+    private function openListener(array $listener): array
+    {
+        $certificate = $listener['certificate'];
+        $context = stream_context_create(['ssl' => ['capture_peer_cert' => true, 'verify_peer' => false, 'verify_peer_name' => false]]);
+        $socket = @stream_socket_client('tcp://127.0.0.1:' . $listener['port'], $code, $error, 1.0, STREAM_CLIENT_CONNECT, $context);
+        if ($socket === false) {
+            return [null, 'The MQTT port of this broker is unreachable.'];
+        }
+        stream_set_timeout($socket, 2);
+        if ($certificate !== null) {
+            // The console probe pins the active imported certificate before it sends credentials.
+            try {
+                $expected = TlsConfiguration::fingerprint($certificate, $this->directory);
+                if ($expected !== false && @stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT) === true) {
+                    $peer = stream_context_get_options($socket)['ssl']['peer_certificate'] ?? null;
+                    $received = $peer === null ? false : @openssl_x509_fingerprint($peer, 'sha256');
+                    if ($received !== false && hash_equals($expected, $received)) {
+                        return [$socket, null];
+                    }
+                }
+            } catch (RuntimeException) {
+                // Missing or damaged local certificate data cannot authenticate the connection.
+            }
+            fclose($socket);
+            return [null, 'The MQTT port is reachable, but the TLS handshake or certificate verification failed.'];
+        }
+        return [$socket, null];
     }
 
     private function connectionTestPacket(string $username, #[\SensitiveParameter] string $password): string

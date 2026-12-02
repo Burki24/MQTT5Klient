@@ -83,13 +83,6 @@ PS, false, 'The broker could not be stopped.');
         $this->restoreDataPermissions();
     }
 
-    public function restoreDataPermissions(): void
-    {
-        if (is_dir($this->directory)) {
-            $this->prepareDirectory();
-        }
-    }
-
     public function inspectAdoption(): array
     {
         if (!$this->adoptionAvailable()) {
@@ -281,6 +274,10 @@ foreach ($name in 'credentials', 'mosquitto.db', 'mosquitto.conf', 'adoption-pen
         if ($item.PSIsContainer) { throw 'Unexpected broker file type' }
         Set-BrokerAccess $item
     }
+}
+Get-ChildItem -LiteralPath $brokerDirectory -Filter 'tls-*.pem' -Force | Where-Object Name -cmatch '^tls-[0-9a-f]{64}\.pem$' | ForEach-Object {
+    if ($_.PSIsContainer) { throw 'Unexpected broker file type' }
+    Set-BrokerAccess $_
 }
 PS, false, 'Windows could not set broker file permissions.');
     }

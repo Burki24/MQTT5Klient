@@ -56,9 +56,10 @@ final class LinuxBroker extends Broker
         string $bridges = '[]',
         #[\SensitiveParameter]
         string $bridgeCredentials = '{}',
-        private readonly string $platform = ''
+        private readonly string $platform = '',
+        array $tls = []
     ) {
-        parent::__construct($directory, $bridges, $bridgeCredentials);
+        parent::__construct($directory, $bridges, $bridgeCredentials, $tls);
     }
 
     public static function isSupported(string $platform, string $architecture): bool
@@ -320,6 +321,12 @@ final class LinuxBroker extends Broker
         }
         if (file_exists($this->directory . '/mosquitto.conf')) {
             $this->protectConfiguration($this->directory . '/mosquitto.conf');
+        }
+        foreach ($this->tlsFiles() as $path) {
+            if (!is_file($path)) {
+                throw new RuntimeException('The broker configuration could not be protected.');
+            }
+            $this->protectCredentials($path);
         }
     }
 

@@ -18,7 +18,7 @@ Diese Symcon-Bibliothek stellt einen lokalen Eclipse-Mosquitto-Broker für MQTT 
 
 Binde die Bibliothek über **Module Control** ein und lege die benötigten Instanzen an.
 
-- [Mosquitto Broker](MosquittoBroker/README.md) installiert und verwaltet einen Broker oder übernimmt eine unterstützte vorhandene Installation unter Windows, auf dem Raspberry Pi oder unter SymOS. Mehrere Instanzen können über MQTT‑5-Bridges Topics austauschen.
+- [Mosquitto Broker](MosquittoBroker/README.md) installiert und verwaltet einen Broker oder übernimmt eine unterstützte vorhandene Installation unter Windows, auf dem Raspberry Pi oder unter SymOS. TLS ist für den MQTT-Port und für ausgehende MQTT‑5-Bridges verfügbar.
 - [MQTT 5 Client](Mqtt5Client/README.md) verwaltet die MQTT‑5-Sitzung, die Abonnements und den Nachrichtenaustausch mit einem lokalen oder entfernten Broker.
 - [MQTT 5 Socket](Mqtt5Socket/README.md) stellt als I/O-Instanz die TCP- oder TLS-Verbindung für den MQTT‑5-Klienten her.
 

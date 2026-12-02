@@ -177,9 +177,10 @@ function readPacket($socket): array
     return [ord($header[0]), $body];
 }
 
-function mqttConnect(int $port, int $version, string $user = '', string $password = '', bool $accepted = true)
+function mqttConnect(int $port, int $version, string $user = '', string $password = '', bool $accepted = true, ?string $caFile = null)
 {
-    $socket = stream_socket_client('tcp://127.0.0.1:' . $port, $errno, $error, 2);
+    $context = stream_context_create($caFile === null ? [] : ['ssl' => ['cafile' => $caFile, 'peer_name' => '127.0.0.1']]);
+    $socket = stream_socket_client(($caFile === null ? 'tcp' : 'tls') . '://127.0.0.1:' . $port, $errno, $error, 2, STREAM_CLIENT_CONNECT, $context);
     check(is_resource($socket), 'The MQTT broker could not be reached.');
     stream_set_timeout($socket, 3);
     $flags = $user === '' ? 0x02 : 0xc2;
