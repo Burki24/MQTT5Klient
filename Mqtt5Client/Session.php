@@ -50,7 +50,7 @@ final class Session
 
     public function subscribe(array $subscriptions, bool $retainedOnlyForNew = false): string
     {
-        $body = '';
+        $groups = [];
         foreach ($subscriptions as $row) {
             $topic = $row['Topic'] ?? null;
             $qos = $row['QoS'] ?? null;
@@ -59,30 +59,58 @@ final class Session
                 || !is_bool($noLocal) || ($noLocal && str_starts_with($topic, '$share/'))) {
                 throw new RuntimeException('Enter a valid subscription topic filter and QoS.');
             }
-            $restriction = $this->subscriptionRestriction($topic);
-            if ($restriction !== 0) {
-                throw new RuntimeException($restriction === 0x9e
-                    ? 'The broker does not support shared subscriptions.'
-                    : 'The broker does not support wildcard subscriptions.', $restriction);
+            $identifier = $row['SubscriptionIdentifier'] ?? 0;
+            $retainAsPublished = $row['RetainAsPublished'] ?? false;
+            $retainHandling = $row['RetainHandling'] ?? -1;
+            if (!is_int($identifier) || $identifier < 0 || $identifier > Packet::VARIABLE_BYTE_MAX
+                || !is_bool($retainAsPublished) || !in_array($retainHandling, [-1, 0, 1, 2], true)) {
+                throw new RuntimeException('Check the MQTT subscription options.');
             }
-            $body .= Packet::field($topic, true) . chr($qos | ($noLocal ? 4 : 0) | ($retainedOnlyForNew ? 0x10 : 0));
+            $restriction = $this->subscriptionRestriction($topic, $identifier);
+            if ($restriction !== 0) {
+                throw new RuntimeException(match ($restriction) {
+                    0x9e    => 'The broker does not support shared subscriptions.',
+                    0xa1    => 'The broker does not support subscription identifiers.',
+                    default => 'The broker does not support wildcard subscriptions.'
+                }, $restriction);
+            }
+            $handling = $retainHandling === -1 ? (int) $retainedOnlyForNew : $retainHandling;
+            $options = $qos | ($noLocal ? 4 : 0) | ($retainAsPublished ? 8 : 0) | ($handling << 4);
+            $groups[$identifier] ??= ['body' => '', 'rows' => []];
+            $groups[$identifier]['body'] .= Packet::field($topic, true) . chr($options);
+            $groups[$identifier]['rows'][] = $row;
         }
-        if ($body === '') {
+        if ($groups === []) {
             return '';
         }
-        $id = $this->nextIdentifier();
-        $packet = $this->outgoing(0x82, pack('n', $id) . "\0" . $body);
-        $this->state['subscribe'][$id] = array_values($subscriptions);
-        return $packet;
+        if (count($groups) + count($this->state['outgoing']) + count($this->state['subscribe']) + count($this->state['unsubscribe'] ?? []) > 65535) {
+            throw new RuntimeException('Too many MQTT messages are awaiting confirmation.');
+        }
+        $pending = clone $this;
+        $packets = '';
+        foreach ($groups as $identifier => $group) {
+            $id = $pending->nextIdentifier();
+            $properties = $identifier === 0 ? "\0" : Packet::properties(['SubscriptionIdentifiers' => $identifier], ['SubscriptionIdentifiers']);
+            $packets .= $this->outgoing(0x82, pack('n', $id) . $properties . $group['body']);
+            if (strlen($packets) > Packet::LIMIT) {
+                throw new RuntimeException('The MQTT send queue is full.');
+            }
+            $pending->state['subscribe'][$id] = $group['rows'];
+        }
+        $this->state = $pending->state;
+        return $packets;
     }
 
-    public function subscriptionRestriction(string $topic): int
+    public function subscriptionRestriction(string $topic, int $identifier = 0): int
     {
         $limits = $this->state['limits'];
         if (str_starts_with($topic, '$share/') && ($limits['SharedSubscriptionAvailable'] ?? 1) === 0) {
             return 0x9e;
         }
-        return strpbrk($topic, '+#') !== false && ($limits['WildcardSubscriptionAvailable'] ?? 1) === 0 ? 0xa2 : 0;
+        if (strpbrk($topic, '+#') !== false && ($limits['WildcardSubscriptionAvailable'] ?? 1) === 0) {
+            return 0xa2;
+        }
+        return $identifier > 0 && ($limits['SubscriptionIdentifierAvailable'] ?? 1) === 0 ? 0xa1 : 0;
     }
 
     public function publish(string $topic, string $payload, int $qos, bool $retain, array $properties): array

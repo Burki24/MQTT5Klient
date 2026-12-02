@@ -68,6 +68,73 @@
                     "caption": "Will delay in seconds",
                     "minimum": 0,
                     "maximum": 2147483647
+                },
+                {
+                    "type": "Select",
+                    "name": "WillPayloadFormat",
+                    "caption": "Will payload format",
+                    "options": [
+                        {
+                            "caption": "Unspecified",
+                            "value": -1
+                        },
+                        {
+                            "caption": "Binary data",
+                            "value": 0
+                        },
+                        {
+                            "caption": "UTF-8 text",
+                            "value": 1
+                        }
+                    ]
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "WillMessageExpiry",
+                    "caption": "Will message expiry in seconds (empty = unlimited)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "WillContentType",
+                    "caption": "Will content type"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "WillResponseTopic",
+                    "caption": "Will response topic"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "WillCorrelationData",
+                    "caption": "Will correlation data (hex)"
+                },
+                {
+                    "type": "List",
+                    "name": "WillUserProperties",
+                    "caption": "Will user properties",
+                    "rowCount": 3,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Name",
+                            "name": "Name",
+                            "width": "auto",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Value",
+                            "name": "Value",
+                            "width": "auto",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        }
+                    ]
                 }
             ]
         },
@@ -106,6 +173,53 @@
                     "add": false,
                     "edit": {
                         "type": "CheckBox"
+                    }
+                },
+                {
+                    "caption": "Subscription identifier (0 = none)",
+                    "name": "SubscriptionIdentifier",
+                    "width": "175px",
+                    "add": 0,
+                    "edit": {
+                        "type": "NumberSpinner",
+                        "minimum": 0,
+                        "maximum": 268435455
+                    }
+                },
+                {
+                    "caption": "Retain as published",
+                    "name": "RetainAsPublished",
+                    "width": "140px",
+                    "add": false,
+                    "edit": {
+                        "type": "CheckBox"
+                    }
+                },
+                {
+                    "caption": "Retain handling",
+                    "name": "RetainHandling",
+                    "width": "200px",
+                    "add": -1,
+                    "edit": {
+                        "type": "Select",
+                        "options": [
+                            {
+                                "caption": "Automatic",
+                                "value": -1
+                            },
+                            {
+                                "caption": "Every subscribe",
+                                "value": 0
+                            },
+                            {
+                                "caption": "New subscriptions only",
+                                "value": 1
+                            },
+                            {
+                                "caption": "Do not send retained messages",
+                                "value": 2
+                            }
+                        ]
                     }
                 }
             ]

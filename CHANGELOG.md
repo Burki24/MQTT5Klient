@@ -1,5 +1,10 @@
 # Unveröffentlicht
 
+## Neu
+
+- **MQTT 5 Client** unterstützt pro Abonnement Abo-Kennungen, Retain As Published und die Auswahl, wann der Broker gespeicherte Nachrichten zustellt. Die Optionen stehen in der Konsole und über `MOSQ5_SubscribeWithOptions` zur Verfügung.
+- **MQTT 5 Client** ergänzt den Last Will um Datenformat, Nachrichtenablauf, Inhaltstyp, Antwort-Topic, Korrelationsdaten und Benutzereigenschaften.
+
 ## Fixes
 
 - **MQTT 5 Client** hält das vom Broker ausgehandelte Paketlimit auch bei Bestätigungen, Keepalive und Sitzungsfortsetzung ein. Wenn ein erforderliches Steuerpaket zu groß ist, meldet der Klient den Grund und schließt die Verbindung.

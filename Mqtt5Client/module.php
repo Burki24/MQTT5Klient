@@ -168,6 +168,18 @@ class MQTT5Client extends IPSModuleStrict
         return $this->changeSubscription($Topic, ['Topic' => $Topic, 'QoS' => $QoS, 'NoLocal' => $NoLocal]);
     }
 
+    public function SubscribeWithOptions(string $Topic, int $QoS, bool $NoLocal, bool $RetainAsPublished, int $RetainHandling, int $SubscriptionIdentifier): int
+    {
+        return $this->changeSubscription($Topic, [
+            'Topic'                  => $Topic,
+            'QoS'                    => $QoS,
+            'NoLocal'                => $NoLocal,
+            'RetainAsPublished'      => $RetainAsPublished,
+            'RetainHandling'         => $RetainHandling,
+            'SubscriptionIdentifier' => $SubscriptionIdentifier
+        ]);
+    }
+
     public function Unsubscribe(string $Topic): int
     {
         return $this->changeSubscription($Topic, null);
@@ -256,6 +268,12 @@ class MQTT5Client extends IPSModuleStrict
         $this->RegisterPropertyInteger('WillQoS', 0);
         $this->RegisterPropertyBoolean('WillRetain', false);
         $this->RegisterPropertyInteger('WillDelay', 0);
+        $this->RegisterPropertyInteger('WillPayloadFormat', -1);
+        $this->RegisterPropertyString('WillMessageExpiry', '');
+        $this->RegisterPropertyString('WillContentType', '');
+        $this->RegisterPropertyString('WillResponseTopic', '');
+        $this->RegisterPropertyString('WillCorrelationData', '');
+        $this->RegisterPropertyString('WillUserProperties', '[]');
         $this->RegisterPropertyString('Username', '');
         $this->RegisterPropertyString('Password', '');
         $this->RegisterPropertyString('Subscriptions', '[]');
@@ -502,9 +520,12 @@ class MQTT5Client extends IPSModuleStrict
                     throw new RuntimeException('The MQTT send queue is full.');
                 }
                 $packet = $row === null ? $session->unsubscribe([$topic]) : $session->subscribe([$row]);
-                // A fresh session must be able to restore the complete desired set in one SUBSCRIBE.
+                // A fresh session must be able to restore the complete desired set.
                 $validation = $this->session();
-                $validation->subscribe(array_filter($this->mergeSubscriptions($runtime), static fn (array $candidate): bool => $validation->subscriptionRestriction($candidate['Topic']) === 0));
+                $validation->subscribe(array_filter(
+                    $this->mergeSubscriptions($runtime),
+                    static fn (array $candidate): bool => $validation->subscriptionRestriction($candidate['Topic'], $candidate['SubscriptionIdentifier'] ?? 0) === 0
+                ));
                 $id = $session->state['identifier'];
                 $accepted = $this->SendDataToParent(json_encode([
                     'DataID' => DataFlow::TX, 'Token' => $session->state['token'], 'Buffer' => bin2hex($packet)
@@ -552,7 +573,8 @@ class MQTT5Client extends IPSModuleStrict
         }
         if (isset($event['subscriptions'])) {
             $id = $event['subscriptionId'];
-            if (isset($session->state['runtimeOperations'][$id])) {
+            $runtime = isset($session->state['runtimeOperations'][$id]);
+            if ($runtime) {
                 unset($session->state['runtimeOperations'][$id]);
                 $results = json_decode($this->GetBuffer('SubscriptionConfirmations'), true) ?? [];
                 $results[$id] = ['PacketId' => $id, 'Operation' => $event['operation'], ...$event['subscriptions'][0]];
@@ -563,7 +585,15 @@ class MQTT5Client extends IPSModuleStrict
             $this->DebugFlowEvent(__FUNCTION__, __LINE__, $rejected ? 'FEHLER' : 'EMPFANG', $rejected
                 ? 'Der Broker hat Abonnements abgelehnt.'
                 : 'Der Broker hat die Abonnements bestätigt.', ['MQTTGrundcodes' => array_count_values($reasons)]);
-            $results = [...($session->state['unsupportedSubscriptions'] ?? []), ...$event['subscriptions']];
+            $results = $event['subscriptions'];
+            if (!$runtime && $event['operation'] === 'subscribe' && isset($session->state['configuredSubscriptionResults'])) {
+                $results = [...$session->state['configuredSubscriptionResults'], ...$results];
+                $session->state['configuredSubscriptionResults'] = $results;
+                if (array_diff_key($session->state['subscribe'], $session->state['runtimeOperations']) === []) {
+                    unset($session->state['configuredSubscriptionResults']);
+                }
+            }
+            $results = [...($session->state['unsupportedSubscriptions'] ?? []), ...$results];
             $this->DebugFlowWriteValue('SubscriptionsResult', json_encode($results, JSON_THROW_ON_ERROR), __FUNCTION__, __LINE__, false);
         }
         if (isset($event['publication'])) {
@@ -665,6 +695,7 @@ class MQTT5Client extends IPSModuleStrict
         $session->state['subscribe'] = [];
         $session->state['unsubscribe'] = [];
         $session->state['runtimeOperations'] = [];
+        unset($session->state['configuredSubscriptionResults']);
         $session->state['closedAt'] = 0;
         $session->state['expiry'] = $expiry;
         $this->saveSession($session, '');
@@ -675,6 +706,9 @@ class MQTT5Client extends IPSModuleStrict
             $removed = array_values(array_unique(array_filter($removing, static fn (string $topic): bool => $runtime['filter:' . $topic] === null)));
             $reply .= $session->unsubscribe($removed);
         }
+        if (strlen($reply) > Packet::LIMIT) {
+            throw new RuntimeException('The MQTT send queue is full.');
+        }
         return $reply;
     }
 
@@ -683,7 +717,7 @@ class MQTT5Client extends IPSModuleStrict
         $supported = [];
         $unsupported = [];
         foreach ($subscriptions as $row) {
-            $reason = $session->subscriptionRestriction($row['Topic']);
+            $reason = $session->subscriptionRestriction($row['Topic'], $row['SubscriptionIdentifier'] ?? 0);
             if ($reason === 0) {
                 $supported[] = $row;
             } else {
@@ -699,7 +733,11 @@ class MQTT5Client extends IPSModuleStrict
             ]);
         }
         $session->state['unsupportedSubscriptions'] = $unsupported;
-        return $session->subscribe($supported, $resumed);
+        $packets = $session->subscribe($supported, $resumed);
+        if (count($session->state['subscribe']) > 1) {
+            $session->state['configuredSubscriptionResults'] = [];
+        }
+        return $packets;
     }
 
     private function replay(Session $session, string $reply): string
@@ -873,13 +911,55 @@ class MQTT5Client extends IPSModuleStrict
             throw new RuntimeException('Enter an MQTT session expiry interval between 0 and 2147483647 seconds.');
         }
         $will = $this->ReadPropertyBoolean('WillEnabled') ? [
-            'topic'   => $this->ReadPropertyString('WillTopic'),
-            'payload' => $this->ReadPropertyString('WillPayload'),
-            'qos'     => $this->ReadPropertyInteger('WillQoS'),
-            'retain'  => $this->ReadPropertyBoolean('WillRetain'),
-            'delay'   => $this->ReadPropertyInteger('WillDelay')
+            'topic'      => $this->ReadPropertyString('WillTopic'),
+            'payload'    => $this->ReadPropertyString('WillPayload'),
+            'qos'        => $this->ReadPropertyInteger('WillQoS'),
+            'retain'     => $this->ReadPropertyBoolean('WillRetain'),
+            'delay'      => $this->ReadPropertyInteger('WillDelay'),
+            'properties' => $this->willProperties()
         ] : null;
         return Packet::connect($id, $this->ReadPropertyString('Username'), $this->ReadPropertyString('Password'), self::KEEP_ALIVE, $expiry, $resume, $will);
+    }
+
+    private function willProperties(): array
+    {
+        $properties = [];
+        $format = $this->ReadPropertyInteger('WillPayloadFormat');
+        if ($format !== -1) {
+            $properties['PayloadFormatIndicator'] = $format;
+        }
+        $expiry = trim($this->ReadPropertyString('WillMessageExpiry'));
+        if ($expiry !== '') {
+            if (!ctype_digit($expiry) || (float) $expiry > Packet::UNSIGNED_LONG_MAX) {
+                throw new RuntimeException('Enter the Will message expiry as seconds between 0 and 4294967295, or leave it empty.');
+            }
+            $seconds = (float) $expiry;
+            $properties['MessageExpiryInterval'] = $seconds <= PHP_INT_MAX ? (int) $seconds : $seconds;
+        }
+        foreach (['ContentType', 'ResponseTopic'] as $name) {
+            $value = $this->ReadPropertyString('Will' . $name);
+            if ($value !== '') {
+                $properties[$name] = $value;
+            }
+        }
+        $correlation = trim($this->ReadPropertyString('WillCorrelationData'));
+        if ($correlation !== '') {
+            if (strlen($correlation) > 2 * 65535 || strlen($correlation) % 2 !== 0 || !ctype_xdigit($correlation)) {
+                throw new RuntimeException('Enter the Will correlation data as hexadecimal bytes.');
+            }
+            $properties['CorrelationData'] = base64_encode(hex2bin($correlation));
+        }
+        $rows = json_decode($this->ReadPropertyString('WillUserProperties'), true);
+        if (!is_array($rows) || !array_is_list($rows)) {
+            throw new RuntimeException('Enter MQTT user properties as a list of name and value pairs.');
+        }
+        foreach ($rows as $row) {
+            if (!is_string($row['Name'] ?? null) || !is_string($row['Value'] ?? null)) {
+                throw new RuntimeException('Enter MQTT user properties as a list of name and value pairs.');
+            }
+            $properties['UserProperties'][] = [$row['Name'], $row['Value']];
+        }
+        return $properties;
     }
 
     private function subscriptions(): array

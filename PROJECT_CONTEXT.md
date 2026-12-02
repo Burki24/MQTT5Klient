@@ -54,6 +54,8 @@ Schritt 3 ist umgesetzt. In der isolierten Windows-Instanz mit Symcon 9.0 bliebe
 
 Schritt 4 ist geprüft. Die beiden dabei gefundenen Fehler im Empfangsfenster sind behoben. Unter Symcon 9.0 wurde bei vollem Fenster ein zusätzliches QoS‑1-Paket mit `0x93` abgewiesen. Beim Fortsetzen der Sitzung standen alle acht Plätze der neuen Verbindung zur Verfügung. Offene QoS‑2-Vorgänge der alten Verbindung ließen sich weiterhin abschließen. Der [Prüfbericht zu MQTT 5](docs/mqtt5-konformitaet.md) dokumentiert die Gegenprobe und die verbleibenden Prüfbereiche.
 
+Schritt 5 ist umgesetzt. Die Windows-VM mit Symcon 9.0 zeigte die neuen Konsolenfelder an. Eine TCP-Gegenstelle bestätigte die Abo-Kennungen, alle drei Retain-Handling-Werte, Retain As Published, die erweiterte Skriptfunktion und sämtliche Will-Eigenschaften im CONNECT. Mit Mosquitto unter Symcon 9.0 unterdrückte Retain Handling 2 eine gespeicherte Nachricht. Retain Handling 1 stellte eine gespeicherte Nachricht bei einem neuen Filter zu. Eine neu veröffentlichte Retain-Nachricht erreichte Symcon mit unverändertem Retain-Flag und der richtigen Abo-Kennung. Die Windows-Gesamtsuite mit Mosquitto 2.1.4 bestätigte die Zustellung der zusätzlichen Will-Eigenschaften nach dem TCP-Abbruch.
+
 ## Entwicklung und Prüfung
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.

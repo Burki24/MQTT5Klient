@@ -596,6 +596,69 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
         $transport('Frame', "\xd1\0", 'protocol-limit') === ['Close' => true],
         'The protocol error reply must respect the broker packet size limit.'
     );
+
+    IPS_SetProperty($instance, 'Subscriptions', '[{"Topic":"identified","QoS":1,"SubscriptionIdentifier":321,"RetainAsPublished":true,"RetainHandling":2},{"Topic":"legacy","QoS":0}]');
+    IPS_SetProperty($instance, 'Username', '');
+    IPS_SetProperty($instance, 'Password', '');
+    IPS_SetProperty($instance, 'WillEnabled', true);
+    IPS_SetProperty($instance, 'WillTopic', 'will/topic');
+    IPS_SetProperty($instance, 'WillPayload', 'offline');
+    IPS_SetProperty($instance, 'WillDelay', 3);
+    IPS_SetProperty($instance, 'WillPayloadFormat', 1);
+    IPS_SetProperty($instance, 'WillMessageExpiry', '4294967295');
+    IPS_SetProperty($instance, 'WillContentType', 'text/plain');
+    IPS_SetProperty($instance, 'WillResponseTopic', 'will/reply');
+    IPS_SetProperty($instance, 'WillCorrelationData', '00ff');
+    IPS_SetProperty($instance, 'WillUserProperties', '[{"Name":"tag","Value":"one"},{"Name":"tag","Value":"two"}]');
+    $client->ApplyChanges();
+    $wire = hex2bin($transport('Open', token: 'options')['Buffer']);
+    [, $connect] = Packet::takeFrame($wire);
+    $connect->readField(true);
+    check($connect->byte() === 5 && ($connect->byte() & 4) !== 0, 'CONNECT must announce MQTT 5 and a Will.');
+    $connect->short();
+    $connect->readProperties(['MaximumPacketSize', 'ReceiveMaximum']);
+    $connect->readField(true);
+    $will = $connect->readProperties(['WillDelayInterval', ...Packet::PUBLISH_PROPERTIES]);
+    $expiry = $will['MessageExpiryInterval'];
+    check($expiry === (PHP_INT_SIZE === 4 ? -1 : 4294967295), 'Will message expiry must use all four unsigned bytes.');
+    unset($will['MessageExpiryInterval']);
+    check(
+        $will === [
+            'WillDelayInterval' => 3, 'PayloadFormatIndicator' => 1, 'ContentType' => 'text/plain', 'ResponseTopic' => 'will/reply',
+            'CorrelationData'   => "\0\xff", 'UserProperties' => [['tag', 'one'], ['tag', 'two']]
+        ] && $connect->readField(true) === 'will/topic' && $connect->readField(false) === 'offline' && $connect->empty(),
+        'The configured Will properties must precede the unchanged Will topic and payload.'
+    );
+    $response = $transport('Frame', "\x20\x03\0\0\0", 'options');
+    $expected = Packet::frame(0x82, "\0\x01\x03\x0b\xc1\x02" . Packet::field('identified', true) . "\x29")
+        . Packet::frame(0x82, "\0\x02\0" . Packet::field('legacy', true) . "\0");
+    check($response['Buffer'] === bin2hex($expected), 'Each SUBSCRIBE group must have one identifier and the requested retain flags.');
+    $transport('Frame', "\x90\x04\0\x01\0\x01", 'options');
+    $transport('Frame', "\x90\x04\0\x02\0\0", 'options');
+    check(count(json_decode(GetValue($subscriptionResult), true)) === 2, 'The results of grouped subscriptions must stay visible together.');
+    $runtime = $client->SubscribeWithOptions('runtime/options', 0, false, true, 1, 268435455);
+    $expected = Packet::frame(0x82, pack('n', $runtime) . "\x05\x0b\xff\xff\xff\x7f" . Packet::field('runtime/options', true) . "\x18");
+    check(end($client->outbound)['Buffer'] === bin2hex($expected), 'The script API must send the requested retention options and full subscription identifier.');
+    $incoming = Packet::frame(0x31, Packet::field('identified', true) . "\x06\x0b\xc1\x02\x0b\xc1\x02data");
+    $transport('Frame', $incoming, 'options');
+    $message = json_decode(GetValue($lastMessage), true);
+    check($message['Retain'] && $message['Properties']['SubscriptionIdentifiers'] === [321, 321], 'The received retain flag and all identifiers must reach Symcon.');
+
+    $transport('Open', token: 'identifier-unavailable');
+    $response = $transport('Frame', "\x20\x05\0\0\x02\x29\0", 'identifier-unavailable');
+    $expected = Packet::frame(0x82, "\0\x01\0" . Packet::field('legacy', true) . "\0");
+    check($response['Buffer'] === bin2hex($expected), 'A broker without identifiers must still receive subscriptions without an identifier.');
+    $results = json_decode(GetValue($subscriptionResult), true);
+    check(
+        $results === [['Topic' => 'identified', 'ReasonCode' => 0xa1], ['Topic' => 'runtime/options', 'ReasonCode' => 0xa1]],
+        'The configured and runtime identifiers must be reported if the new broker connection does not support them.'
+    );
+    try {
+        $client->SubscribeWithOptions('runtime/reject', 0, false, false, 0, 1);
+        check(false, 'An unsupported identifier must fail before transmission.');
+    } catch (RuntimeException $error) {
+        check($error->getCode() === 0xa1, 'The script API must report that the broker does not support identifiers.');
+    }
 }
 
 function checkMqtt5PersistentSession(string $modulePath, string $libraryId): void
@@ -771,7 +834,11 @@ function checkBrokerLastWill(int $port, #[SensitiveParameter] string $password):
             $connection = $graceful ? null : stream_socket_client('tcp://127.0.0.1:' . $port);
             $willTopic = $topic . ($graceful ? '/graceful' : '/abrupt');
             $wire = Packet::connect('will-' . bin2hex(random_bytes(4)), 'mqtt-test', $password, 20, 10, false, [
-                'topic' => $willTopic, 'payload' => 'offline', 'qos' => 1, 'retain' => true, 'delay' => 2
+                'topic'      => $willTopic, 'payload' => 'offline', 'qos' => 1, 'retain' => true, 'delay' => 2,
+                'properties' => [
+                    'PayloadFormatIndicator' => 1, 'MessageExpiryInterval' => 60, 'ContentType' => 'text/plain',
+                    'ResponseTopic'          => $topic . '/response', 'CorrelationData' => 'AP8=', 'UserProperties' => [['tag', 'first'], ['tag', 'second']]
+                ]
             ]);
             if ($graceful) {
                 check(Transport::request($worker, '/send', $wire)[0] === 204, 'The worker must send CONNECT with the Will.');
@@ -794,7 +861,17 @@ function checkBrokerLastWill(int $port, #[SensitiveParameter] string $password):
             $write = $error = null;
             check(stream_select($read, $write, $error, $graceful ? 3 : 0, $graceful ? 0 : 200000) === 0, 'Last Will must honor the delay and be suppressed on orderly disconnect.');
             if (!$graceful) {
-                check(readPacket($watch)[1] === mqttString($willTopic) . "\0offline", 'The delayed Will must be sent after an abrupt disconnect.');
+                [$header, $body] = readPacket($watch);
+                [, $will] = Session::readPublication($header, new Packet($body));
+                $properties = $will['Properties'];
+                check($will['Topic'] === $willTopic && $will['Payload'] === 'offline', 'The delayed Will must be sent after an abrupt disconnect.');
+                check(
+                    ($properties['PayloadFormatIndicator'] ?? null) === 1 && ($properties['ContentType'] ?? null) === 'text/plain'
+                    && ($properties['MessageExpiryInterval'] ?? 0) > 0 && $properties['MessageExpiryInterval'] <= 60
+                    && ($properties['ResponseTopic'] ?? null) === $topic . '/response' && ($properties['CorrelationData'] ?? null) === 'AP8='
+                    && ($properties['UserProperties'] ?? null) === [['tag', 'first'], ['tag', 'second']],
+                    'Mosquitto must forward the configured Will properties with the delayed message.'
+                );
             }
         }
     } finally {

@@ -13,6 +13,8 @@ final class Packet
     public const LIMIT = 1048576;
     public const RECEIVE_MAXIMUM = 8;
     public const NORMAL_DISCONNECT = "\xe0\x00";
+    public const VARIABLE_BYTE_MAX = 268435455;
+    public const UNSIGNED_LONG_MAX = 4294967295;
     public const PUBLISH_PROPERTIES = [
         'PayloadFormatIndicator', 'MessageExpiryInterval', 'ContentType', 'ResponseTopic', 'CorrelationData', 'UserProperties'
     ];
@@ -124,7 +126,12 @@ final class Packet
                 throw new RuntimeException('Check the Last Will topic, message, QoS and delay.');
             }
             $flags |= 4 | ($will['qos'] << 3) | ($will['retain'] ? 32 : 0);
-            $willPayload = self::properties($will['delay'] === 0 ? [] : ['WillDelayInterval' => $will['delay']], ['WillDelayInterval'])
+            $willProperties = $will['delay'] === 0 ? [] : ['WillDelayInterval' => $will['delay']];
+            $willProperties += $will['properties'] ?? [];
+            if (($willProperties['PayloadFormatIndicator'] ?? 0) === 1 && !mb_check_encoding($will['payload'], 'UTF-8')) {
+                throw new RuntimeException('The message payload must be valid UTF-8.');
+            }
+            $willPayload = self::properties($willProperties, ['WillDelayInterval', ...self::PUBLISH_PROPERTIES])
                 . self::field($will['topic'], true) . self::field($will['payload'], false);
         }
         return self::frame(0x10, "\x00\x04MQTT\x05" . chr($flags) . pack('n', $keepAlive)
@@ -268,18 +275,25 @@ final class Packet
     private static function encodeValue(string $type, mixed $value): string
     {
         return match (true) {
-            $type === 'byte' && is_int($value) && $value >= 0 && $value <= 255               => chr($value),
-            $type === 'long' && is_int($value) && $value >= 0 && $value <= 4294967295        => pack('N', $value),
-            $type === 'short' && is_int($value) && $value >= 0 && $value <= 65535            => pack('n', $value),
-            $type === 'utf8' && is_string($value)                                            => self::field($value, true),
-            $type === 'binary' && is_string($value) && base64_decode($value, true) !== false => self::field(base64_decode($value, true), false),
-            default                                                                          => throw new RuntimeException('Enter a valid MQTT property value.')
+            $type === 'byte' && is_int($value) && $value >= 0 && $value <= 255                      => chr($value),
+            $type === 'long' && self::isUnsignedLong($value)                                        => pack('nn', (int) ($value / 65536), (int) fmod($value, 65536)),
+            $type === 'short' && is_int($value) && $value >= 0 && $value <= 65535                   => pack('n', $value),
+            $type === 'varint' && is_int($value) && $value > 0 && $value <= self::VARIABLE_BYTE_MAX => self::variable($value),
+            $type === 'utf8' && is_string($value)                                                   => self::field($value, true),
+            $type === 'binary' && is_string($value) && base64_decode($value, true) !== false        => self::field(base64_decode($value, true), false),
+            default                                                                                 => throw new RuntimeException('Enter a valid MQTT property value.')
         };
+    }
+
+    private static function isUnsignedLong(mixed $value): bool
+    {
+        return (is_int($value) || (PHP_INT_SIZE === 4 && is_float($value) && $value > PHP_INT_MAX && floor($value) === $value))
+            && $value >= 0 && $value <= self::UNSIGNED_LONG_MAX;
     }
 
     private static function variable(int $number): string
     {
-        if ($number < 0 || $number > 268435455) {
+        if ($number < 0 || $number > self::VARIABLE_BYTE_MAX) {
             throw new RuntimeException('The MQTT packet is too large.');
         }
         $encoded = '';

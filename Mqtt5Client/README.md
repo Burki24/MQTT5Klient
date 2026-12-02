@@ -9,7 +9,22 @@ Der MQTT‑5-Klient sendet und empfängt Nachrichten in Symcon ab 9.0. Die Insta
 3. Füge unter **Abonnements** je Topic-Filter eine Zeile hinzu und wähle QoS 0, 1 oder 2. Der Filter `beispiel` empfängt nur Nachrichten auf genau diesem Topic. Mit `beispiel/#` empfängst du auch dessen Untertopics. Ein führender Schrägstrich gehört zum Topic und muss mit den gesendeten Topics übereinstimmen. **Eigene Nachrichten ausblenden** aktiviert die MQTT‑5-Option *No Local* für dieses Abonnement.
 4. Aktiviere den Klienten und übernimm die Änderungen. Die Variable **Verbindung** zeigt den aktuellen Sitzungsstatus. Nach einer Unterbrechung startet der Socket die Verbindung erneut. Die Variablen **Letzte Unterbrechung** und **Grund der letzten Unterbrechung** zeigen Zeitpunkt und Ursache des letzten Ausfalls einer laufenden Sitzung auch nach der Wiederverbindung.
 
-Meldet der Broker, dass er Platzhalter (`+` und `#`) oder gemeinsame Abonnements (`$share/…`) nicht unterstützt, überspringt der Klient die betroffenen Filter. Die übrigen Abonnements werden eingerichtet. In **Abo-Bestätigungen** steht für übersprungene Filter der Grundcode `0xA2` oder `0x9E`. Bei einem entsprechenden Aufruf aus einem Skript wird der Filter mit einer Fehlermeldung abgelehnt.
+Meldet der Broker, dass er Platzhalter (`+` und `#`), gemeinsame Abonnements (`$share/…`) oder Abo-Kennungen nicht unterstützt, überspringt der Klient die betroffenen Filter. Die übrigen Abonnements werden eingerichtet. In **Abo-Bestätigungen** steht für übersprungene Filter der Grundcode `0xA2`, `0x9E` oder `0xA1`. Bei einem entsprechenden Aufruf aus einem Skript wird der Filter mit einer Fehlermeldung abgelehnt.
+
+### Optionen je Abonnement
+
+- **Abo-Kennung** erlaubt Werte von `1` bis `268435455`. `0` sendet das Abonnement ohne Kennung. Empfangene Kennungen erscheinen in `Properties.SubscriptionIdentifiers` der Nachrichten in Symcon. Bei überlappenden Filtern kann der Broker mehrere Kennungen mitliefern.
+- **Retain-Flag übernehmen** übernimmt für weitergeleitete Nachrichten das Retain-Flag der ursprünglichen Veröffentlichung.
+- **Retain-Nachrichten beim Abonnieren** legt fest, wann der Broker bereits gespeicherte Nachrichten zustellt. **Automatisch** entspricht bei einer neuen Sitzung dem Wert `0` und bei erneutem Abonnieren in einer fortgesetzten Sitzung dem Wert `1`. Bestehende Einträge verwenden diese Einstellung.
+
+| Wert für Skripte | Retain Handling |
+| --- | --- |
+| `-1` | Automatisch |
+| `0` | Bei jedem Abonnieren |
+| `1` | Nur bei neuen Abos |
+| `2` | Keine bereits gespeicherten Retain-Nachrichten |
+
+Beim Einrichten eines gemeinsamen Abonnements liefert der Broker keine bereits gespeicherten Retain-Nachrichten. [MQTT‑5-Spezifikation](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
 
 ### Sitzungen nach Verbindungsabbrüchen fortsetzen
 
@@ -25,6 +40,8 @@ Der Klient kündigt für jede TCP/TLS-Verbindung ein gemeinsames Empfangsfenster
 
 Aktiviere unter **Last Will** die Offline-Nachricht. Lege ihr Topic, den Inhalt, QoS und Retain fest. **Will Delay in Sekunden** gibt dem Klienten Zeit, dieselbe Sitzung wieder aufzunehmen. Endet die Sitzung früher, kann Mosquitto die Nachricht schon beim Sitzungsende veröffentlichen. Mit einer wirksamen Sitzungsdauer von `0` kann die Nachricht deshalb sofort erscheinen.
 
+Optional kannst du das Datenformat, einen Inhaltstyp wie `application/json` sowie ein Antwort-Topic festlegen. Das Ablaufintervall beginnt mit der Veröffentlichung des Last Will. Ein leeres Feld sendet kein Ablaufintervall, `0` steht für sofortigen Ablauf. Korrelationsdaten werden als Hexadezimalbytes eingetragen, etwa `00ff`. Benutzereigenschaften stehen als Liste aus Name und Wert zur Verfügung. Derselbe Name kann mehrfach vorkommen.
+
 Beim geordneten Trennen, etwa beim Deaktivieren des Sockets, sendet der Klient ein reguläres MQTT-DISCONNECT. Der Broker verwirft den Last Will dieser Verbindung. [MQTT-5-Spezifikation](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
 
 ### Abonnements aus Skripten ändern
@@ -37,7 +54,9 @@ $result = MOSQ5_GetSubscriptionConfirmation($instanceID, $packetId);
 $packetId = MOSQ5_Unsubscribe($instanceID, 'haus/sensor/#');
 ```
 
-Rufe die Funktionen bei verbundenem Klienten auf. Beide Änderungen liefern eine MQTT-Paket-ID zurück. Frage nach der Broker-Antwort mit dieser ID die Bestätigung ab. Sie enthält `PacketId`, `Operation` (`subscribe` oder `unsubscribe`), `Topic` und `ReasonCode`. Ein Reason Code ab `128` steht für eine Ablehnung. Ein leeres Ergebnis kann bedeuten, dass die Bestätigung noch aussteht. Abfragbar sind die letzten 64 Bestätigungen der aktuellen Verbindung.
+`MOSQ5_SubscribeWithOptions($instanceID, $topic, $qos, $noLocal, $retainAsPublished, $retainHandling, $subscriptionIdentifier)` erlaubt zusätzliche Einstellungen. Zum Beispiel übernimmt `MOSQ5_SubscribeWithOptions($instanceID, 'haus/sensor/#', 1, false, true, 2, 321)` das Retain-Flag, überspringt bereits gespeicherte Nachrichten und verwendet die Kennung `321`.
+
+Rufe die Funktionen bei verbundenem Klienten auf. Jede Änderung liefert eine MQTT-Paket-ID zurück. Frage nach der Broker-Antwort mit dieser ID die Bestätigung ab. Sie enthält `PacketId`, `Operation` (`subscribe` oder `unsubscribe`), `Topic` und `ReasonCode`. Ein Reason Code ab `128` steht für eine Ablehnung. Ein leeres Ergebnis kann bedeuten, dass die Bestätigung noch aussteht. Abfragbar sind die letzten 64 Bestätigungen der aktuellen Verbindung.
 
 Die vom Transport angenommenen Änderungen überlagern die Abonnements aus der Instanzkonfiguration. Dazu gehören auch Abmeldungen eines dort eingetragenen Filters. Die Änderungen bleiben bei Wiederverbindungen erhalten. Ein Broker-Fehler ist in der Bestätigung sichtbar. Der Klient behält den gewünschten Filter bis zur nächsten Skriptänderung oder bis zum erneuten Anwenden der Instanzkonfiguration. Beim Symcon-Neustart gelten wieder die gespeicherten Abonnements.
 
