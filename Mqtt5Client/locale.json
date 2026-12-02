@@ -1,6 +1,16 @@
 {
     "translations": {
         "de": {
+            "Last Will": "Last Will",
+            "Enable Last Will": "Last Will aktivieren",
+            "Will topic": "Topic der Offline-Nachricht",
+            "Will message": "Offline-Nachricht",
+            "Will QoS": "QoS der Offline-Nachricht",
+            "Retain the Will message": "Offline-Nachricht als Retain speichern",
+            "Will delay in seconds": "Will Delay in Sekunden",
+            "Check the Last Will topic, message, QoS and delay.": "Topic, Inhalt, QoS und Verzögerung der Offline-Nachricht prüfen.",
+            "Connect the MQTT 5 client before changing subscriptions.": "Bitte den MQTT‑5-Klienten vor dem Ändern der Abonnements verbinden.",
+            "The broker did not confirm an MQTT subscription change.": "Der Broker hat eine Änderung an einem MQTT-Abonnement nicht bestätigt.",
             "Enable MQTT 5 client": "MQTT‑5-Klient aktivieren",
             "Broker host": "Broker-Host",
             "Broker port": "Broker-Port",

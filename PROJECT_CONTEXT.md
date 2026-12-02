@@ -8,11 +8,11 @@ Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspbe
 
 - [Modul](MosquittoBroker/module.php) bindet das Formular an `RequestAction`, serialisiert Aktionen und verwaltet Instanzstatus, Autostart und Timer.
 - [Broker](MosquittoBroker/Broker.php) enthält den gemeinsamen Ablauf für Installation, Konfiguration und Zugangsdaten. Die Laufzeitdateien und Prozesse verwalten [Windows-Broker](MosquittoBroker/WindowsBroker.php) und [Linux-Broker](MosquittoBroker/LinuxBroker.php).
-- `Port`, `AllowLan`, `AutoStart` und `Bridges` sind persistente Symcon-Eigenschaften. Für das Konto des lokalen Brokers speichert die Instanz einen Passwort-Hash. Bei Bridge-Zielkonten benötigt Mosquitto das Passwort im Original.
+- `Port`, `AllowLan`, `AutoStart`, `Bridges` und die Topic-Rechte sind persistente Symcon-Einstellungen. Der lokale Broker speichert die Passwort-Hashes seiner Konten und die angewendete ACL im Instanzordner. Bei Bridge-Zielkonten benötigt Mosquitto das Passwort im Original.
 - `UseTLS` wählt TLS am Listener. Die Instanz importiert Zertifikate, Schlüssel und Bridge-CAs als geschützte Dateien unter `MosquittoBroker/<Instanz-ID>`. Das Attribut `TlsMaterial` verweist auf die importierten Dateien. Die aktive Konfiguration behält ihre TLS-Dateien für einen möglichen Rückfall.
 - [BridgeConfiguration](MosquittoBroker/BridgeConfiguration.php) prüft die Regeln und gruppiert sie je Zielverbindung. Mosquitto übernimmt die Weiterleitung und den Wiedereinwahlversuch nativ.
 - Der Transporthelfer liefert den Betriebsstatus der angewendeten Bridges aus Mosquitto über einen authentifizierten Loopback-Endpunkt. Symcon zeigt den Zustand, die letzte Änderung und den letzten bekannten Fehler an. Das reguläre Broker-Stoppverfahren beendet den Helfer mit dem Broker.
-- [MQTT 5 Socket](Mqtt5Socket/module.php) hält den [TCP/TLS-Stream](Mqtt5Socket/Transport.php) in einem Symcon-Skriptthread. Der Splitter [MQTT 5 Client](Mqtt5Client/module.php) erhält vollständige MQTT-Frames über den Symcon-Datenfluss. [Packet](Mqtt5Client/Packet.php) liest und schreibt die binären MQTT‑5-Pakete. [Session](Mqtt5Client/Session.php) verarbeitet Bestätigungen, eingehende Nachrichten und die MQTT‑5-Sitzung.
+- [MQTT 5 Socket](Mqtt5Socket/module.php) hält den TCP/TLS-Stream in einem lokalen Transportprozess. Der Splitter [MQTT 5 Client](Mqtt5Client/module.php) erhält vollständige MQTT-Frames über den Symcon-Datenfluss. [Packet](Mqtt5Client/Packet.php) liest und schreibt die binären MQTT‑5-Pakete. [Session](Mqtt5Client/Session.php) verarbeitet Bestätigungen, eingehende Nachrichten und die MQTT‑5-Sitzung.
 - Das Symcon-Attribut `ErrorHistory` verwaltet bis zu zehn Betriebsfehler je Instanz. Ein Vollbackup erfasst dieses Attribut und die Eigenschaften in `settings.json` sowie `credentials` und die Mosquitto-Datenbank im Instanzordner. Beim Linux-Start bereitet das Modul die Broker-Dateirechte auch nach einem ZIP-Restore erneut vor. Unter Windows setzt das Modul beim Symcon-Start und nach dem Broker-Stopp die Rechte für das Dienstkonto, `SYSTEM` und die lokale Administratorgruppe. Die beim Speichern erzeugte Passwort-Hashdatei erhält diese Rechte vor der Übernahme.
 - Die Programmdaten liegen unter `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis. Der Ablagepfad grenzt auch die Prozessverwaltung auf diese Instanz ein.
 - Die Architekturentscheidungen beschreiben die lokale Installation für [Windows](docs/adr/0001-managed-windows-broker.md), [Raspberry Pi](docs/adr/0002-managed-raspberry-pi-broker.md) und [SymOS](docs/adr/0003-managed-symos-broker.md), die [Wartung der Broker-Laufzeit](docs/adr/0004-managed-broker-maintenance.md) sowie [MQTT‑5-Klient und Broker-Bridges](docs/adr/0005-mqtt5-client-and-broker-bridges.md).
@@ -37,6 +37,8 @@ Die folgenden Schritte bauen auf der Beta 0.28 auf. Zielversion bleibt Symcon 9.
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
 
 Die Übernahme überträgt die Laufzeit und MQTT-Daten in den verwalteten Instanzordner. Sie unterstützt einen [Windows-Dienst](docs/adr/0006-adopt-windows-broker.md), einen [Raspberry-Pi-Paketdienst](docs/adr/0007-adopt-raspberry-pi-broker.md) und eine [portable SymOS-Installation](docs/adr/0008-adopt-symos-broker.md). Danach verwendet die Instanz den bestehenden Wartungsablauf.
+
+Das [Übernahmeprofil](MosquittoBroker/AdoptionProfile.php) prüft unterstützte IPv4-Listener, PEM-Dateien und native Bridges vor dem Wechsel. Der Broker speichert das Profil samt geschützten TLS-Kopien im Instanzordner. Bei Windows und Raspberry Pi stellt das bestehende Rückfallverfahren den vorherigen Dienstzustand wieder her. Für die portable SymOS-Quelle bleibt der ursprüngliche Startweg verfügbar.
 
 `php tests/run.php --symbox` prüft auf ARM64-Linux dieselben Abläufe über die Plattformkennung `SymBox`.
 
@@ -99,6 +101,18 @@ Das Symcon-Vollbackup wurde bei gestopptem Dienst als ZIP erstellt und in ein le
 In der isolierten Windows-VM mit Symcon 9.0 zeigte das Instanzformular drei gleichzeitige Verbindungen zum TLS-Ziel getrennt an. Eine Bridge übertrug eine MQTT-Nachricht, eine meldete die abgelehnte MQTT-Anmeldung und die dritte den Zertifikatsfehler. Beim Stopp des Ziels wechselte die erste Bridge mit einem neuen Zeitstempel auf getrennt. Beim Stopp des Quellbrokers zeigte die Tabelle den lokalen Stopp. Der automatisierte Windows-Test mit Mosquitto 2.1.4 prüft den letzten Fehler auch nach erfolgreicher Wiederverbindung.
 
 Unter Linux x64 wurden der Start des Diagnosehelfers, die Statusabfrage und sein Ende beim Stopp des beobachteten Prozesses mit synthetischen Broker-Meldungen geprüft. Praxistests der Bridge-Diagnose auf Raspberry Pi und SymBox stehen aus.
+
+### Last Will, Laufzeit-Abonnements und Broker-Konten
+
+Der automatisierte Windows-Test mit Mosquitto 2.1.4 prüfte die verzögerte Will-Nachricht beim TCP-Abbruch und den geordneten MQTT-DISCONNECT. In der Symcon-9.0-Test-VM bestätigte der Broker die Laufzeit-Abonnements und Abmeldungen. Ein Laufzeit-Abonnement empfing auch nach einem Broker-Neustart Nachrichten. Bei der anschließenden geordneten Deaktivierung des Sockets erschien keine neue Will-Nachricht.
+
+Der automatisierte Test prüfte unveränderte Passwort-Hashes beim Anlegen und Löschen anderer Konten sowie einen abgewiesenen Schreibversuch mit einem Lesekonto. In der Windows-VM enthielt das Symcon-Vollbackup `settings.json`, Passwortdatei, ACL und MQTT-Datenbank bytegleich. Die aus dem ZIP wiederhergestellten Broker-Dateien waren nach Autostart nutzbar. Das Lesekonto empfing eine gespeicherte Retain-Nachricht.
+
+### Erweiterte Übernahme lokaler Broker
+
+In der Windows-VM mit Symcon 9.0 erkannte die Vorschau bei einem Mosquitto-2.1.2-Dienst einen zusätzlichen TLS-Anschluss und eine vorhandene Bridge. Ein belegter Zusatzport löste den Rückfall aus und der vorherige Dienstzustand wurde wiederhergestellt. Nach der erfolgreichen Übernahme und nach dem Update auf Mosquitto 2.1.4 war der zusätzliche TLS-Anschluss mit den ursprünglichen Zugangsdaten erreichbar. Die aktive Konfiguration behielt die Bridge und ihre lokale Client-ID.
+
+Der Restore des Vollbackup-ZIPs in ein leeres Symcon-Datenverzeichnis prüfte das Übernahmeprofil und seine TLS-Dateien per Prüfsumme. Der Broker startete automatisch. Retain-Nachrichten und eine vor der Übernahme zwischengespeicherte QoS-1-Nachricht wurden zugestellt. Der automatisierte Windows-Test prüft auch den Bridge-Verbindungsaufbau und den Start mit dem verwalteten TLS-Schlüssel nach Wegfall der Quelldatei. Für Raspberry Pi und SymOS wurde die erweiterte Konfigurationsprüfung automatisiert. Die Übernahme auf physischer Hardware steht für diese Erweiterung aus.
 
 ### Vollbackup und Wiederherstellung für Modulversion 0.11
 

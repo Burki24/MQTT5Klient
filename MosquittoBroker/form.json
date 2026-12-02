@@ -28,6 +28,11 @@
             "caption": "Start Mosquitto when Symcon starts"
         },
         {
+            "type": "CheckBox",
+            "name": "UseAdoptedProfile",
+            "caption": "Use imported TLS, listeners and bridges"
+        },
+        {
             "type": "ExpansionPanel",
             "caption": "TLS for incoming MQTT connections",
             "items": [
@@ -69,6 +74,72 @@
                             }
                         ]
                     }
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "MQTT topic permissions",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "UseTopicAcl",
+                    "caption": "Apply topic permissions to MQTT accounts"
+                },
+                {
+                    "type": "List",
+                    "name": "TopicRules",
+                    "caption": "Topic permissions",
+                    "rowCount": 5,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Username",
+                            "name": "User",
+                            "width": "150px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Topic filter",
+                            "name": "Topic",
+                            "width": "auto",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Access",
+                            "name": "Access",
+                            "width": "150px",
+                            "add": "read",
+                            "edit": {
+                                "type": "Select",
+                                "options": [
+                                    {
+                                        "caption": "Read",
+                                        "value": "read"
+                                    },
+                                    {
+                                        "caption": "Write",
+                                        "value": "write"
+                                    },
+                                    {
+                                        "caption": "Read and write",
+                                        "value": "readwrite"
+                                    },
+                                    {
+                                        "caption": "Deny",
+                                        "value": "deny"
+                                    }
+                                ]
+                            }
+                        }
+                    ]
                 }
             ]
         },
@@ -247,6 +318,48 @@
         }
     ],
     "actions": [
+        {
+            "type": "ExpansionPanel",
+            "name": "AccountPanel",
+            "caption": "MQTT accounts",
+            "items": [
+                {
+                    "type": "List",
+                    "name": "BrokerAccounts",
+                    "rowCount": 4,
+                    "add": false,
+                    "delete": false,
+                    "columns": [
+                        {
+                            "caption": "Username",
+                            "name": "Account",
+                            "width": "auto"
+                        }
+                    ],
+                    "values": []
+                },
+                {
+                    "type": "PopupButton",
+                    "caption": "Delete MQTT account",
+                    "popup": {
+                        "caption": "Delete MQTT account",
+                        "items": [
+                            {
+                                "type": "ValidationTextBox",
+                                "name": "DeleteAccountName",
+                                "caption": "Username"
+                            }
+                        ],
+                        "buttons": [
+                            {
+                                "caption": "Delete MQTT account",
+                                "onClick": "IPS_RequestAction($id, 'DeleteCredentials', $DeleteAccountName);"
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
         {
             "type": "PopupButton",
             "caption": "Set bridge TLS",

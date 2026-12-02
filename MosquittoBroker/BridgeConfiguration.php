@@ -89,14 +89,15 @@ final class BridgeConfiguration
     public static function applied(string $configuration): array
     {
         preg_match_all(
-            '~^connection ([A-Za-z][A-Za-z0-9_-]{0,31})\r?\naddress ([a-z0-9.-]+:[0-9]+)\r?\nbridge_protocol_version mqttv50\r?\nremote_clientid (symcon-[0-9a-f]{24})\r?$~m',
+            '~^connection ([A-Za-z][A-Za-z0-9_-]{0,31})\r?\naddress ([a-z0-9.-]+:[0-9]+)\r?\nbridge_protocol_version mqttv(?:50|311|31)\r?\nremote_clientid ([A-Za-z0-9._-]{1,128})(?:\r?\nlocal_clientid ([A-Za-z0-9._-]{1,128}))?\r?$~m',
             $configuration,
             $matches,
             PREG_SET_ORDER
         );
         $bridges = [];
-        foreach ($matches as [, $name, $target, $id]) {
-            $bridges['local.' . $id] = ['name' => $name, 'target' => $target];
+        foreach ($matches as $match) {
+            [, $name, $target, $id] = $match;
+            $bridges[$match[4] ?? 'local.' . $id] = ['name' => $name, 'target' => $target];
         }
         return $bridges;
     }

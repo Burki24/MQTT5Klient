@@ -32,6 +32,46 @@
             "caption": "Password"
         },
         {
+            "type": "ExpansionPanel",
+            "caption": "Last Will",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "WillEnabled",
+                    "caption": "Enable Last Will"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "WillTopic",
+                    "caption": "Will topic"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "WillPayload",
+                    "caption": "Will message"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "WillQoS",
+                    "caption": "Will QoS",
+                    "minimum": 0,
+                    "maximum": 2
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "WillRetain",
+                    "caption": "Retain the Will message"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "WillDelay",
+                    "caption": "Will delay in seconds",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                }
+            ]
+        },
+        {
             "type": "List",
             "name": "Subscriptions",
             "caption": "Subscriptions",

@@ -64,7 +64,7 @@ class MosquittoBroker extends IPSModuleStrict
         $action = in_array($Ident, [
             'InspectWindowsBroker', 'InspectRaspberryPiBroker', 'InspectSymOsBroker', 'AdoptWindowsBroker', 'AdoptRaspberryPiBroker',
             'AdoptSymOsBroker', 'Install', 'InstallAndStart', 'RunInstall', 'Repair', 'Update', 'RunMaintenance', 'CheckPort', 'TestConnection',
-            'SaveCredentials', 'SaveBridgeCredentials', 'ImportListenerTls', 'ImportBridgeTls', 'RemoveBridgeTls', 'Start', 'StartOnBoot', 'Stop', 'CheckBroker'
+            'SaveCredentials', 'DeleteCredentials', 'SaveBridgeCredentials', 'ImportListenerTls', 'ImportBridgeTls', 'RemoveBridgeTls', 'Start', 'StartOnBoot', 'Stop', 'CheckBroker'
         ], true) ? $Ident : 'Unbekannt';
         $this->DebugFlowCall(__FUNCTION__, __LINE__, fn () => $this->executeAction($Ident, $Value), true, ['Aktion' => $action]);
     }
@@ -74,14 +74,16 @@ class MosquittoBroker extends IPSModuleStrict
         $directory = rtrim(IPS_GetKernelDir(), '/\\') . '/MosquittoBroker/' . $this->InstanceID;
         $bridges = $this->ReadPropertyString('Bridges');
         $credentials = $this->ReadAttributeString('BridgeCredentials');
+        $acl = $this->ReadPropertyBoolean('UseTopicAcl') ? $this->ReadPropertyString('TopicRules') : null;
+        $keepImported = $this->ReadPropertyBoolean('UseAdoptedProfile');
         $tls = ['enabled' => $this->ReadPropertyBoolean('UseTLS')] + $this->tlsMaterial();
         if (WindowsBroker::isSupported()) {
-            return new WindowsBroker($directory, $bridges, $credentials, $tls);
+            return new WindowsBroker($directory, $bridges, $credentials, $tls, $acl, $keepImported);
         }
         if (PHP_OS_FAMILY === 'Linux') {
             [$platform, $architecture] = $this->linuxTarget();
             if (LinuxBroker::isSupported($platform, $architecture)) {
-                return new LinuxBroker($directory, $architecture, $bridges, $credentials, $platform, $tls);
+                return new LinuxBroker($directory, $architecture, $bridges, $credentials, $platform, $tls, $acl, $keepImported);
             }
         }
         return null;
@@ -99,6 +101,9 @@ class MosquittoBroker extends IPSModuleStrict
         $this->RegisterPropertyInteger('Port', 1883);
         $this->RegisterPropertyBoolean('AllowLan', false);
         $this->RegisterPropertyBoolean('UseTLS', false);
+        $this->RegisterPropertyBoolean('UseTopicAcl', false);
+        $this->RegisterPropertyBoolean('UseAdoptedProfile', true);
+        $this->RegisterPropertyString('TopicRules', '[]');
         $this->RegisterPropertyBoolean('AutoStart', false);
         $this->RegisterPropertyString('Bridges', '[]');
         $this->RegisterPropertyString('SymOSImportFolder', 'Broker');
@@ -184,6 +189,9 @@ class MosquittoBroker extends IPSModuleStrict
                     $bridges = $this->bridgeStatus();
                     $field['visible'] = $bridges !== [];
                     $field['items'][0]['values'] = $this->bridgeStatusRows($bridges);
+                    break;
+                case 'AccountPanel':
+                    $field['items'][0]['values'] = $this->accountRows($broker);
                     break;
             }
         }
@@ -276,6 +284,22 @@ class MosquittoBroker extends IPSModuleStrict
                         $lan,
                         $this->Translate($autoStart ? 'Autostart on' : 'Autostart off')
                     );
+                    if (isset($source['profile'])) {
+                        $listeners = array_map(fn (array $listener): string => $listener['address'] . ':' . $listener['port']
+                            . ' (' . $this->Translate($listener['tls'] === [] ? 'TCP' : 'TLS') . ')', $source['profile']['listeners']);
+                        $bridges = [];
+                        foreach ($source['profile']['bridges'] as $name => $bridge) {
+                            $bridges[] = $name . ' (' . $bridge['options']['address'] . ')';
+                        }
+                        $preview .= ' ' . sprintf(
+                            $this->Translate('Listeners %s. Imported bridges %s.'),
+                            implode(', ', $listeners),
+                            $bridges === [] ? '–' : implode(', ', $bridges)
+                        );
+                    }
+                    $preview .= ' ' . $this->Translate($source['credentials'] === null
+                        ? 'Existing persistent MQTT data is copied. The source has no password file.'
+                        : 'The password file and existing persistent MQTT data are copied.');
                     $this->SetBuffer('AdoptionToken', $source['token']);
                     $this->SetBuffer('AdoptionPreview', $preview);
                     $this->UpdateFormField('AdoptionPreview', 'caption', $preview);
@@ -425,6 +449,15 @@ class MosquittoBroker extends IPSModuleStrict
                     }
                     $broker->saveCredentials($username, $password);
                     $this->UpdateFormField('Password', 'value', '');
+                    $this->UpdateFormField('BrokerAccounts', 'values', json_encode($this->accountRows($broker), JSON_THROW_ON_ERROR));
+                    break;
+
+                case 'DeleteCredentials':
+                    if (!is_string($Value)) {
+                        throw new RuntimeException('Select an existing MQTT account.');
+                    }
+                    $broker->deleteCredentials($Value);
+                    $this->UpdateFormField('BrokerAccounts', 'values', json_encode($this->accountRows($broker), JSON_THROW_ON_ERROR));
                     break;
 
                 case 'Start':
@@ -447,7 +480,7 @@ class MosquittoBroker extends IPSModuleStrict
                     break;
 
                 case 'StartOnBoot':
-                    if ($broker instanceof WindowsBroker || $broker->hasTlsFiles()) {
+                    if ($broker instanceof WindowsBroker || $broker->hasTlsFiles() || $broker->hasAdoptedProfile() || $this->ReadPropertyBoolean('UseTopicAcl')) {
                         $broker->restoreDataPermissions();
                     }
                     if ($this->ReadPropertyBoolean('AutoStart') && $broker->isInstalled()) {
@@ -540,7 +573,7 @@ class MosquittoBroker extends IPSModuleStrict
             $this->rememberError('CheckBroker', $this->Translate('Mosquitto stopped unexpectedly.'));
         }
         $this->updateMaintenanceAvailability($broker, $version);
-        $this->UpdateFormField('ActiveConnection', 'caption', $this->connectionCaption($running ? $broker->appliedListener() : null));
+        $this->UpdateFormField('ActiveConnection', 'caption', $running ? $this->activeConnectionCaption($broker) : $this->connectionCaption(null));
         $this->updateBridgeStatus($broker, $running);
         $this->SetTimerInterval('CheckBroker', $running ? 30000 : 0);
         if ($version === null) {
@@ -568,6 +601,15 @@ class MosquittoBroker extends IPSModuleStrict
         $material = json_decode($this->ReadAttributeString('TlsMaterial'), true);
         return is_array($material) && is_array($material['listener'] ?? []) && is_array($material['bridges'] ?? [])
             ? $material : ['invalid' => true];
+    }
+
+    private function accountRows(?Broker $broker): array
+    {
+        try {
+            return array_map(static fn (string $name): array => ['Account' => $name], $broker?->accounts() ?? []);
+        } catch (RuntimeException) {
+            return [];
+        }
     }
 
     private function bridgeStatus(): array
@@ -681,7 +723,11 @@ class MosquittoBroker extends IPSModuleStrict
     private function activeConnectionCaption(?Broker $broker): string
     {
         try {
-            return $this->connectionCaption($broker !== null && $broker->isRunning() ? $broker->appliedListener() : null);
+            $listeners = $broker !== null && $broker->isRunning() ? $broker->appliedListeners() : [];
+            if (count($listeners) <= 1) {
+                return $this->connectionCaption($listeners[0] ?? null);
+            }
+            return implode(' · ', array_map(fn (array $listener): string => $this->connectionCaption($listener), $listeners));
         } catch (RuntimeException) {
             return $this->Translate('The active MQTT connection could not be determined.');
         }

@@ -99,7 +99,7 @@ class MQTT5Client extends IPSModuleStrict
         }
         return $this->DebugFlowCall(__FUNCTION__, __LINE__, fn (): string => $this->receiveTransport($data), false, [
             'Schnittstelle' => 'MQTT 5 Socket',
-            'Ereignis'      => in_array($event, ['Open', 'Close', 'Error', 'Frame', 'Deliver'], true) ? $event : 'Unbekannt'
+            'Ereignis'      => in_array($event, ['Open', 'Close', 'Disconnect', 'Error', 'Frame', 'Deliver'], true) ? $event : 'Unbekannt'
         ]);
     }
 
@@ -159,6 +159,21 @@ class MQTT5Client extends IPSModuleStrict
             'ReceiveMaximum'    => $limits['ReceiveMaximum'] ?? 65535,
             'RetainAvailable'   => ($limits['RetainAvailable'] ?? 1) === 1
         ];
+    }
+
+    public function Subscribe(string $Topic, int $QoS, bool $NoLocal = false): int
+    {
+        return $this->changeSubscription($Topic, ['Topic' => $Topic, 'QoS' => $QoS, 'NoLocal' => $NoLocal]);
+    }
+
+    public function Unsubscribe(string $Topic): int
+    {
+        return $this->changeSubscription($Topic, null);
+    }
+
+    public function GetSubscriptionConfirmation(int $PacketId): array
+    {
+        return json_decode($this->GetBuffer('SubscriptionConfirmations'), true)[$PacketId] ?? [];
     }
 
     public function GetZigbeeBridgeTopics(): array
@@ -233,6 +248,12 @@ class MQTT5Client extends IPSModuleStrict
         $this->RegisterPropertyString('KeyPassword', '');
         $this->RegisterPropertyString('ClientID', '');
         $this->RegisterPropertyInteger('SessionExpiryInterval', 0);
+        $this->RegisterPropertyBoolean('WillEnabled', false);
+        $this->RegisterPropertyString('WillTopic', '');
+        $this->RegisterPropertyString('WillPayload', '');
+        $this->RegisterPropertyInteger('WillQoS', 0);
+        $this->RegisterPropertyBoolean('WillRetain', false);
+        $this->RegisterPropertyInteger('WillDelay', 0);
         $this->RegisterPropertyString('Username', '');
         $this->RegisterPropertyString('Password', '');
         $this->RegisterPropertyString('Subscriptions', '[]');
@@ -260,7 +281,11 @@ class MQTT5Client extends IPSModuleStrict
         $function = __FUNCTION__;
         $this->locked(function () use ($function): void
         {
-            foreach (['TransportRevision', 'Partial', 'Outbound', 'Configured'] as $name) {
+            $session = $this->session();
+            if ($session->state['phase'] === 'online') {
+                $this->SetBuffer('ClosingToken', $session->state['token']);
+            }
+            foreach (['TransportRevision', 'Partial', 'Outbound', 'Configured', 'RuntimeSubscriptions', 'SubscriptionConfirmations'] as $name) {
                 $this->SetBuffer($name, '');
             }
             $this->reset();
@@ -356,6 +381,15 @@ class MQTT5Client extends IPSModuleStrict
         }
         $reply = $this->locked(function () use ($data, $event, $token, &$message): array
         {
+            if ($event === 'Tick' && $token !== '' && $token === $this->GetBuffer('ClosingToken')) {
+                $this->SetBuffer('ClosingToken', '');
+                return ['Close' => true, 'Graceful' => true];
+            }
+            if ($event === 'Disconnect') {
+                $state = $this->session()->state;
+                return ['Graceful' => $token !== '' && ($token === $this->GetBuffer('ClosingToken')
+                    || ($state['phase'] === 'online' && $token === $state['token']))];
+            }
             if ($this->GetBuffer('Configured') !== '1') {
                 return [];
             }
@@ -428,6 +462,48 @@ class MQTT5Client extends IPSModuleStrict
         return $reply === [] ? '' : json_encode($reply, JSON_THROW_ON_ERROR);
     }
 
+    private function changeSubscription(string $topic, ?array $row): int
+    {
+        return $this->locked(function () use ($topic, $row): int
+        {
+            $session = $this->session();
+            try {
+                if ($session->state['phase'] !== 'online') {
+                    throw new RuntimeException('Connect the MQTT 5 client before changing subscriptions.');
+                }
+                $runtime = json_decode($this->GetBuffer('RuntimeSubscriptions'), true) ?? [];
+                $runtime['filter:' . $topic] = $row;
+                $encoded = json_encode($runtime, JSON_THROW_ON_ERROR);
+                if (strlen($encoded) > DataFlow::SEND_LIMIT) {
+                    throw new RuntimeException('The MQTT send queue is full.');
+                }
+                $packet = $row === null ? $session->unsubscribe([$topic]) : $session->subscribe([$row]);
+                // A fresh session must be able to restore the complete desired set in one SUBSCRIBE.
+                $validation = $this->session();
+                $validation->subscribe($this->mergeSubscriptions($runtime));
+                $id = $session->state['identifier'];
+                $accepted = $this->SendDataToParent(json_encode([
+                    'DataID' => DataFlow::TX, 'Token' => $session->state['token'], 'Buffer' => bin2hex($packet)
+                ], JSON_THROW_ON_ERROR));
+                if ($accepted !== '1') {
+                    throw new RuntimeException('The MQTT transport did not accept the packet.');
+                }
+            } catch (RuntimeException $error) {
+                throw new RuntimeException($this->Translate($error->getMessage()), $error->getCode());
+            }
+            $results = json_decode($this->GetBuffer('SubscriptionConfirmations'), true) ?? [];
+            unset($results[$id]);
+            $this->SetBuffer('SubscriptionConfirmations', json_encode($results, JSON_THROW_ON_ERROR));
+            $this->SetBuffer('RuntimeSubscriptions', $encoded);
+            $session->state['runtimeOperations'][$id] = time();
+            $this->saveSession($session, $packet);
+            $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'MQTT-Abonnement über den Transport geändert.', [
+                'PaketID' => $id, 'Aktion' => $row === null ? 'UNSUBSCRIBE' : 'SUBSCRIBE'
+            ]);
+            return $id;
+        });
+    }
+
     private function receiveFrame(Session $session, #[SensitiveParameter] mixed $wire, bool $deferred, ?array &$message): array
     {
         if (!is_string($wire) || !ctype_xdigit($wire) || strlen($wire) % 2 !== 0 || strlen($wire) > 2 * Packet::LIMIT) {
@@ -451,6 +527,13 @@ class MQTT5Client extends IPSModuleStrict
             $event['reply'] = $this->establish($session, $event['resumed'] ?? false);
         }
         if (isset($event['subscriptions'])) {
+            $id = $event['subscriptionId'];
+            if (isset($session->state['runtimeOperations'][$id])) {
+                unset($session->state['runtimeOperations'][$id]);
+                $results = json_decode($this->GetBuffer('SubscriptionConfirmations'), true) ?? [];
+                $results[$id] = ['PacketId' => $id, 'Operation' => $event['operation'], ...$event['subscriptions'][0]];
+                $this->SetBuffer('SubscriptionConfirmations', json_encode(array_slice($results, -64, null, true), JSON_THROW_ON_ERROR));
+            }
             $reasons = array_column($event['subscriptions'], 'ReasonCode');
             $rejected = max($reasons) >= 0x80;
             $this->DebugFlowEvent(__FUNCTION__, __LINE__, $rejected ? 'FEHLER' : 'EMPFANG', $rejected
@@ -506,6 +589,8 @@ class MQTT5Client extends IPSModuleStrict
 
     private function open(Session $session, string $token, int $socket): string
     {
+        $this->SetBuffer('ClosingToken', '');
+        $this->SetBuffer('SubscriptionConfirmations', '');
         $resume = ($session->state['expiry'] ?? 0) > 0
             && ($session->state['socket'] ?? 0) === $socket && !$this->sessionExpired($session);
         if (!$resume) {
@@ -524,7 +609,8 @@ class MQTT5Client extends IPSModuleStrict
 
     private function establish(Session $session, bool $resumed): string
     {
-        $subscribing = $session->state['subscribe'] !== [];
+        $subscribing = $session->state['subscribe'] !== [] || ($session->state['runtimeOperations'] ?? []) !== [];
+        $removing = array_merge(...array_values($session->state['unsubscribe'] ?? []));
         if ($resumed) {
             // Ein Zeitstempel von 0 kennzeichnet Pakete, die auf dem neuen Transport noch ausstehen.
             foreach ($session->state['outgoing'] as &$publication) {
@@ -540,12 +626,20 @@ class MQTT5Client extends IPSModuleStrict
             $this->DebugFlowWriteValue('SubscriptionsResult', '', __FUNCTION__, __LINE__);
         }
         $session->state['subscribe'] = [];
+        $session->state['unsubscribe'] = [];
+        $session->state['runtimeOperations'] = [];
         $session->state['closedAt'] = 0;
         $requested = $this->ReadPropertyInteger('SessionExpiryInterval');
         $session->state['expiry'] = $requested > 0 ? ($session->state['limits']['SessionExpiryInterval'] ?? $requested) : 0;
         $this->saveSession($session, '');
         $this->report('Connected to the broker via MQTT 5.', IS_ACTIVE);
-        return !$resumed || $subscribing ? $session->subscribe($this->subscriptions(), $resumed) : '';
+        $runtime = json_decode($this->GetBuffer('RuntimeSubscriptions'), true) ?? [];
+        $reply = !$resumed || $subscribing ? $session->subscribe($this->mergeSubscriptions($runtime), $resumed) : '';
+        if ($resumed && $removing !== []) {
+            $removed = array_values(array_unique(array_filter($removing, static fn (string $topic): bool => $runtime['filter:' . $topic] === null)));
+            $reply .= $session->unsubscribe($removed);
+        }
+        return $reply;
     }
 
     private function replay(Session $session, string $reply): string
@@ -692,6 +786,11 @@ class MQTT5Client extends IPSModuleStrict
         if ($state['ping'] > 0 && $now - $state['ping'] >= self::TIMEOUT) {
             throw new RuntimeException('The broker did not answer the MQTT keepalive.');
         }
+        foreach ($state['runtimeOperations'] ?? [] as $since) {
+            if ($now - $since >= self::TIMEOUT) {
+                throw new RuntimeException('The broker did not confirm an MQTT subscription change.');
+            }
+        }
         foreach ($state['outgoing'] as $publication) {
             if ($publication['since'] > 0 && $now - $publication['since'] >= self::TIMEOUT) {
                 throw new RuntimeException('The broker did not confirm an MQTT publication.');
@@ -714,7 +813,14 @@ class MQTT5Client extends IPSModuleStrict
         if ($expiry < 0 || $expiry > 2147483647) {
             throw new RuntimeException('Enter an MQTT session expiry interval between 0 and 2147483647 seconds.');
         }
-        return Packet::connect($id, $this->ReadPropertyString('Username'), $this->ReadPropertyString('Password'), self::KEEP_ALIVE, $expiry, $resume);
+        $will = $this->ReadPropertyBoolean('WillEnabled') ? [
+            'topic'   => $this->ReadPropertyString('WillTopic'),
+            'payload' => $this->ReadPropertyString('WillPayload'),
+            'qos'     => $this->ReadPropertyInteger('WillQoS'),
+            'retain'  => $this->ReadPropertyBoolean('WillRetain'),
+            'delay'   => $this->ReadPropertyInteger('WillDelay')
+        ] : null;
+        return Packet::connect($id, $this->ReadPropertyString('Username'), $this->ReadPropertyString('Password'), self::KEEP_ALIVE, $expiry, $resume, $will);
     }
 
     private function subscriptions(): array
@@ -724,6 +830,15 @@ class MQTT5Client extends IPSModuleStrict
             throw new RuntimeException('Enter a valid subscription topic filter and QoS.');
         }
         return $rows;
+    }
+
+    private function mergeSubscriptions(array $runtime): array
+    {
+        $rows = [];
+        foreach ($this->subscriptions() as $row) {
+            $rows['filter:' . $row['Topic']] = $row;
+        }
+        return array_values(array_filter(array_replace($rows, $runtime), static fn (?array $row): bool => $row !== null));
     }
 
     private function saveSession(Session $session, string $packet): void
@@ -738,7 +853,7 @@ class MQTT5Client extends IPSModuleStrict
     {
         return match ($header >> 4) {
             1       => 'CONNECT', 2 => 'CONNACK', 3 => 'PUBLISH', 4 => 'PUBACK', 5 => 'PUBREC', 6 => 'PUBREL', 7 => 'PUBCOMP',
-            8       => 'SUBSCRIBE', 9 => 'SUBACK', 12 => 'PINGREQ', 13 => 'PINGRESP', 14 => 'DISCONNECT',
+            8       => 'SUBSCRIBE', 9 => 'SUBACK', 10 => 'UNSUBSCRIBE', 11 => 'UNSUBACK', 12 => 'PINGREQ', 13 => 'PINGRESP', 14 => 'DISCONNECT',
             default => 'Unbekannt'
         };
     }

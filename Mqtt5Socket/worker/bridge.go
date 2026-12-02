@@ -38,11 +38,13 @@ type bridgeLog struct {
 	tls     bool
 }
 
+const bridgeClient = `([A-Za-z0-9._-]{1,128})`
+
 var (
-	bridgeConnected    = regexp.MustCompile(`^Bridge (local\.symcon-[0-9a-f]{24}) sending (?:SUBSCRIBE|UNSUBSCRIBE)(?: |$)`)
-	bridgeConnack      = regexp.MustCompile(`^Received CONNACK on connection (local\.symcon-[0-9a-f]{24})\.$`)
-	bridgeDisconnected = regexp.MustCompile(`^Client (local\.symcon-[0-9a-f]{24}) (?:\[[^]]*\] )?(disconnected(?:[.:, ]|$)|closed its connection|has exceeded timeout|been disconnected)`)
-	bridgeBadSocket    = regexp.MustCompile(`^Bad socket read/write on client (local\.symcon-[0-9a-f]{24}): `)
+	bridgeConnected    = regexp.MustCompile(`^Bridge ` + bridgeClient + ` sending (?:SUBSCRIBE|UNSUBSCRIBE)(?: |$)`)
+	bridgeConnack      = regexp.MustCompile(`^Received CONNACK on connection ` + bridgeClient + `\.$`)
+	bridgeDisconnected = regexp.MustCompile(`^Client ` + bridgeClient + ` (?:\[[^]]*\] )?(disconnected(?:[.:, ]|$)|closed its connection|has exceeded timeout|been disconnected)`)
+	bridgeBadSocket    = regexp.MustCompile(`^Bad socket read/write on client ` + bridgeClient + `: `)
 	bridgeConnecting   = regexp.MustCompile(`^Connecting bridge (?:\(step [123]\) )?([A-Za-z][A-Za-z0-9_-]{0,31}) \(`)
 )
 

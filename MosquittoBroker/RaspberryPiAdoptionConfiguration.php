@@ -32,24 +32,28 @@ final class RaspberryPiAdoptionConfiguration
 
     public static function parse(#[\SensitiveParameter] string $main, #[\SensitiveParameter] array $includes): array
     {
+        foreach ($includes as $included) {
+            if (preg_match('/^\h*include_dir\h/m', $included) === 1) {
+                throw new RuntimeException('The Raspberry Pi broker configuration contains options that cannot be imported.');
+            }
+        }
+        [$combined, $profile] = AdoptionProfile::split(implode("\n", [$main, ...array_values($includes)]), true);
         $options = [];
         $allowed = [
             'listener', 'protocol', 'socket_domain', 'allow_anonymous', 'password_file',
             'persistence', 'persistence_location', 'persistence_file', 'pid_file', 'log_dest', 'include_dir'
         ];
-        foreach ([$main, ...array_values($includes)] as $index => $configuration) {
-            foreach (explode("\n", $configuration) as $line) {
-                $line = trim($line);
-                if ($line === '' || str_starts_with($line, '#')) {
-                    continue;
-                }
-                [$key, $value] = preg_split('/[ \t]+/', $line, 2) + [1 => ''];
-                if (!in_array($key, $allowed, true) || isset($options[$key]) || $value === ''
-                    || ($key === 'include_dir' && ($index !== 0 || rtrim($value, '/') !== self::INCLUDES))) {
-                    throw new RuntimeException('The Raspberry Pi broker configuration contains options that cannot be imported.');
-                }
-                $options[$key] = $value;
+        foreach (explode("\n", $combined) as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#')) {
+                continue;
             }
+            [$key, $value] = preg_split('/[ \t]+/', $line, 2) + [1 => ''];
+            if (!in_array($key, $allowed, true) || isset($options[$key]) || $value === ''
+                || ($key === 'include_dir' && rtrim($value, '/') !== self::INCLUDES)) {
+                throw new RuntimeException('The Raspberry Pi broker configuration contains options that cannot be imported.');
+            }
+            $options[$key] = $value;
         }
         if ((!isset($options['include_dir']) && $includes !== [])
             || !in_array($options['pid_file'] ?? '', ['', '/run/mosquitto/mosquitto.pid', '/var/run/mosquitto/mosquitto.pid'], true)
@@ -61,13 +65,13 @@ final class RaspberryPiAdoptionConfiguration
             || ($options['protocol'] ?? 'mqtt') !== 'mqtt'
             || (isset($options['socket_domain']) && $options['socket_domain'] !== 'ipv4')
             || (!isset($listener[2]) && !isset($options['socket_domain']))) {
-            throw new RuntimeException('Adoption requires one IPv4 MQTT listener.');
+            throw new RuntimeException('Adoption requires an IPv4 MQTT listener.');
         }
         $allowLan = ($listener[2] ?? '0.0.0.0') === '0.0.0.0';
         $credentials = $options['password_file'] ?? null;
         $login = $options['allow_anonymous'] ?? 'false';
         if (!in_array($login, ['true', 'false'], true) || ($login === 'false' && $credentials === null)
-            || ($login === 'true' && ($allowLan || $credentials !== null))) {
+            || ($login === 'true' && ($allowLan || in_array('0.0.0.0', array_column($profile['listeners'] ?? [], 'address'), true) || $credentials !== null))) {
             throw new RuntimeException('Adoption requires local anonymous access or a standard Mosquitto password file.');
         }
         $directory = rtrim($options['persistence_location'] ?? '', '/');
@@ -84,7 +88,7 @@ final class RaspberryPiAdoptionConfiguration
             'allowLan'    => $allowLan,
             'database'    => "$directory/$database",
             'credentials' => $credentials
-        ];
+        ] + ($profile === [] ? [] : ['profile' => $profile]);
     }
 
     private static function readFile(string $path): string

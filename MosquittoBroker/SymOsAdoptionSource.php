@@ -81,16 +81,28 @@ final class SymOsAdoptionSource
             'database'    => $database, 'databaseHash' => self::dataHash($database),
             'credentials' => $credentials, 'credentialsHash' => $credentials === null ? null : self::dataHash($credentials)
         ];
+        if (isset($settings['profile'])) {
+            $snapshot['profile'] = AdoptionProfile::snapshot($settings['profile'], static function (string $path) use ($source, $uid): string
+            {
+                $absolute = str_starts_with($path, '/') ? $path : "$source/$path";
+                if (!str_starts_with($absolute, "$source/") || realpath($absolute) !== $absolute) {
+                    throw new RuntimeException('The SymOS broker source is missing or has unsafe permissions.');
+                }
+                self::textFile($absolute, $uid, 512 * 1024);
+                return $absolute;
+            });
+        }
         $snapshot['token'] = hash('sha256', serialize($snapshot));
         return $snapshot;
     }
 
     public static function parse(#[\SensitiveParameter] string $config): array
     {
+        [$config, $profile] = AdoptionProfile::split($config);
         $options = [];
         $allowed = [
             'listener', 'protocol', 'allow_anonymous', 'user', 'persistence', 'persistence_location', 'persistence_file',
-            'password_file', 'plugin', 'plugin_opt_password_file', 'log_dest'
+            'password_file', 'plugin', 'global_plugin', 'plugin_opt_password_file', 'log_dest'
         ];
         foreach (explode("\n", $config) as $line) {
             $line = trim($line);
@@ -105,7 +117,7 @@ final class SymOsAdoptionSource
         }
         if (preg_match('/\A([0-9]{1,5})[ \t]+(127\.0\.0\.1|0\.0\.0\.0)\z/D', $options['listener'] ?? '', $listener) !== 1
             || (int) $listener[1] < 1024 || (int) $listener[1] > 65535 || ($options['protocol'] ?? 'mqtt') !== 'mqtt') {
-            throw new RuntimeException('Adoption requires one IPv4 MQTT listener.');
+            throw new RuntimeException('Adoption requires an IPv4 MQTT listener.');
         }
         if (($options['user'] ?? 'nobody') !== 'nobody'
             || !in_array($options['log_dest'] ?? 'none', ['none', 'stdout', 'stderr'], true)) {
@@ -119,11 +131,12 @@ final class SymOsAdoptionSource
         $credentials = $options['password_file'] ?? $options['plugin_opt_password_file'] ?? null;
         $allowLan = $listener[2] === '0.0.0.0';
         $anonymous = $options['allow_anonymous'] ?? 'false';
-        if ((isset($options['plugin']) !== isset($options['plugin_opt_password_file']))
-            || (isset($options['plugin']) && ($options['plugin'] !== 'runtime-arm64/usr/lib/mosquitto_password_file.so'
-                || isset($options['password_file'])))
+        $plugin = $options['global_plugin'] ?? $options['plugin'] ?? null;
+        if (isset($options['global_plugin'], $options['plugin'])
+            || (($plugin !== null) !== isset($options['plugin_opt_password_file']))
+            || ($plugin !== null && ($plugin !== 'runtime-arm64/usr/lib/mosquitto_password_file.so' || isset($options['password_file'])))
             || !in_array($anonymous, ['true', 'false'], true)
-            || ($anonymous === 'true' && ($allowLan || $credentials !== null))
+            || ($anonymous === 'true' && ($allowLan || in_array('0.0.0.0', array_column($profile['listeners'] ?? [], 'address'), true) || $credentials !== null))
             || ($anonymous === 'false' && $credentials === null)
             || ($credentials !== null && preg_match('~\A(?:data/)?[A-Za-z0-9_][A-Za-z0-9._-]{0,95}\z~D', $credentials) !== 1)) {
             throw new RuntimeException('Adoption requires local anonymous access or a standard Mosquitto password file.');
@@ -131,7 +144,8 @@ final class SymOsAdoptionSource
         if ($credentials === "data/$database" || in_array($credentials, ['mosquitto.conf', 'runtime-arm64'], true)) {
             throw new RuntimeException('The SymOS broker configuration contains options that cannot be imported.');
         }
-        return ['port' => (int) $listener[1], 'allowLan' => $allowLan, 'database' => "data/$database", 'credentials' => $credentials];
+        return ['port' => (int) $listener[1], 'allowLan' => $allowLan, 'database' => "data/$database", 'credentials' => $credentials]
+            + ($profile === [] ? [] : ['profile' => $profile]);
     }
 
     private static function trustedDirectory(string $directory, int $uid): void

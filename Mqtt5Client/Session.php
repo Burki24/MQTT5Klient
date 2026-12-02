@@ -27,6 +27,7 @@ final class Session
             $header === 0x62           => $this->releaseMessage($packet),
             $header === 0x70           => $this->acknowledge($packet, 'PUBCOMP'),
             $header === 0x90           => $this->subscriptionResult($packet),
+            $header === 0xb0           => $this->subscriptionResult($packet, true),
             $header === 0xd0           => $this->pong($packet),
             $header === 0xe0           => $this->disconnected($packet),
             default                    => throw new RuntimeException('The broker returned an unexpected MQTT 5 packet.')
@@ -78,6 +79,22 @@ final class Session
             $this->state['outgoing'][$id] = ['expected' => $qos === 1 ? 'PUBACK' : 'PUBREC', 'since' => time()];
         }
         return [$id, $frame];
+    }
+
+    public function unsubscribe(array $topics): string
+    {
+        if ($topics === []) {
+            return '';
+        }
+        foreach ($topics as $topic) {
+            if (!Packet::isTopic($topic, true)) {
+                throw new RuntimeException('Enter a valid subscription topic filter and QoS.');
+            }
+        }
+        $id = $this->nextIdentifier();
+        $packet = $this->outgoing(0xa2, pack('n', $id) . "\0" . implode('', array_map(static fn (string $topic): string => Packet::field($topic, true), $topics)));
+        $this->state['unsubscribe'][$id] = $topics;
+        return $packet;
     }
 
     public static function readPublication(int $header, Packet $packet): array
@@ -173,17 +190,18 @@ final class Session
         return $result;
     }
 
-    private function subscriptionResult(Packet $packet): array
+    private function subscriptionResult(Packet $packet, bool $remove = false): array
     {
         $id = $this->packetIdentifier($packet);
         $packet->readProperties(self::PROBLEM_PROPERTIES);
         $reasons = array_values(unpack('C*', $packet->rest()));
-        $topics = $this->state['subscribe'][$id] ?? null;
-        if ($topics === null || count($topics) !== count($reasons)) {
+        $operation = $remove ? 'unsubscribe' : 'subscribe';
+        $topics = $this->state[$operation][$id] ?? null;
+        if ($topics === null || $reasons === [] || count($topics) !== count($reasons)) {
             throw new RuntimeException('The broker returned an invalid MQTT subscription confirmation.');
         }
-        unset($this->state['subscribe'][$id]);
-        return ['subscriptions' => array_map(static fn (string $topic, int $reason): array => [
+        unset($this->state[$operation][$id]);
+        return ['subscriptionId' => $id, 'operation' => $operation, 'subscriptions' => array_map(static fn (string $topic, int $reason): array => [
             'Topic' => $topic, 'ReasonCode' => $reason
         ], $topics, $reasons)];
     }
@@ -245,7 +263,7 @@ final class Session
         do {
             $id = $this->state['identifier'] % 65535 + 1;
             $this->state['identifier'] = $id;
-        } while (isset($this->state['outgoing'][$id]) || isset($this->state['subscribe'][$id]));
+        } while (isset($this->state['outgoing'][$id]) || isset($this->state['subscribe'][$id]) || isset($this->state['unsubscribe'][$id]));
         return $id;
     }
 }

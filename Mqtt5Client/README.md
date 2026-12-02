@@ -17,6 +17,26 @@ Bestätigt der Broker die fortgesetzte Sitzung, bleiben die bestehenden Abonneme
 
 Der Klient hält den Sitzungszustand im Arbeitsspeicher von Symcon und offene MQTT-Pakete vorübergehend im lokalen Symcon-Cache. Nach einem Neustart von Symcon, einem Gateway-Wechsel oder dem Anwenden der Instanzkonfiguration beginnt eine neue Sitzung. Die Broker-Einstellungen können die Sitzungslaufzeit und die Menge wartender Nachrichten begrenzen.
 
+### Offline-Nachricht bei einem Verbindungsabbruch
+
+Aktiviere unter **Last Will** die Offline-Nachricht. Lege ihr Topic, den Inhalt, QoS und Retain fest. **Will Delay in Sekunden** gibt dem Klienten Zeit, dieselbe Sitzung wieder aufzunehmen. Endet die Sitzung früher, kann Mosquitto die Nachricht schon beim Sitzungsende veröffentlichen. Mit einer Sitzungsdauer von `0` kann die Nachricht deshalb sofort erscheinen.
+
+Beim geordneten Trennen, etwa beim Deaktivieren des Sockets, sendet der Klient ein reguläres MQTT-DISCONNECT. Der Broker verwirft den Last Will dieser Verbindung. [MQTT-5-Spezifikation](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
+
+### Abonnements aus Skripten ändern
+
+```php
+$packetId = MOSQ5_Subscribe($instanceID, 'haus/sensor/#', 1, false);
+$result = MOSQ5_GetSubscriptionConfirmation($instanceID, $packetId);
+
+// Bei Bedarf später abmelden.
+$packetId = MOSQ5_Unsubscribe($instanceID, 'haus/sensor/#');
+```
+
+Rufe die Funktionen bei verbundenem Klienten auf. Beide Änderungen liefern eine MQTT-Paket-ID zurück. Frage nach der Broker-Antwort mit dieser ID die Bestätigung ab. Sie enthält `PacketId`, `Operation` (`subscribe` oder `unsubscribe`), `Topic` und `ReasonCode`. Ein Reason Code ab `128` steht für eine Ablehnung. Ein leeres Ergebnis kann bedeuten, dass die Bestätigung noch aussteht. Abfragbar sind die letzten 64 Bestätigungen der aktuellen Verbindung.
+
+Die vom Transport angenommenen Änderungen überlagern die Abonnements aus der Instanzkonfiguration. Dazu gehören auch Abmeldungen eines dort eingetragenen Filters. Die Änderungen bleiben bei Wiederverbindungen erhalten. Ein Broker-Fehler ist in der Bestätigung sichtbar. Der Klient behält den gewünschten Filter bis zur nächsten Skriptänderung oder bis zum erneuten Anwenden der Instanzkonfiguration. Beim Symcon-Neustart gelten wieder die gespeicherten Abonnements.
+
 ### Bestehende Instanzen umstellen
 
 Öffne die vorhandene Klienteninstanz und wähle unter **Gateway** einen **MQTT 5 Socket**. Wenn du dabei einen neuen Socket anlegst, schlägt Symcon die bisherigen Host-, Port- und TLS-Einstellungen des Klienten vor. Prüfe die Werte, trage bei Bedarf das Passwort des privaten TLS-Schlüssels erneut ein und aktiviere den Socket. MQTT-Zugangsdaten, Client-ID und Abonnements bleiben im Klienten gespeichert.
@@ -63,7 +83,7 @@ Mit `MOSQ5_GetPublishStatus($instanceID, $reference)` können Skripte die nächs
 
 Der Klient hält bis zu 512 Broker-Bestätigungen und 512 Abbrüche im Instanzpuffer. Nach fünf Minuten liefert die Statusabfrage `expired`, solange die Referenz noch im Puffer steht. Abbrüche belegen keinen Platz im Puffer für Broker-Bestätigungen.
 
-Der Empfang unterstützt MQTT-Pakete bis 1 MiB. Der I/O-Sendepuffer nimmt insgesamt bis zu 240 KiB MQTT-Paketdaten auf. Erweiterte Authentifizierung, Topic Aliases und Last Will sind in dieser Ausbaustufe nicht verfügbar. Die MQTT-Zugangsdaten sind Bestandteil der Instanzeinstellungen und damit der Datensicherung.
+Der Empfang unterstützt MQTT-Pakete bis 1 MiB. Der I/O-Sendepuffer nimmt insgesamt bis zu 240 KiB MQTT-Paketdaten auf. Die MQTT-Zugangsdaten sind Bestandteil der Instanzeinstellungen und damit der Datensicherung.
 
 ## Lizenz
 

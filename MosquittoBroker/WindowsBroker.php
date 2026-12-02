@@ -129,11 +129,20 @@ PS, true, 'No supported Windows Mosquitto service was found.', false);
             throw new RuntimeException('The Windows broker configuration could not be read.');
         }
         $settings = WindowsAdoptionConfiguration::read($configuration, $directory);
-        $listener = ($settings['allowLan'] ? '0.0.0.0:' : '127.0.0.1:') . $settings['port'];
-        if ($source['running'] && $source['listeners'] !== [$listener]) {
+        $listeners = $source['listeners'];
+        sort($listeners);
+        if ($source['running'] && $listeners !== AdoptionProfile::listenerAddresses($settings)) {
             throw new RuntimeException('The Windows service listener does not match its configuration.');
         }
         $this->validateAdoptionPaths($settings['credentials'] === null ? [] : [$settings['credentials']], $settings['database']);
+        if (isset($settings['profile'])) {
+            $settings['profile'] = AdoptionProfile::snapshot($settings['profile'], function (string $path) use ($directory): string
+            {
+                $absolute = WindowsAdoptionConfiguration::absolutePath(preg_match('/\A[A-Za-z]:/', $path) === 1 ? $path : "$directory/$path");
+                $this->validateAdoptionPaths([$absolute], null);
+                return $absolute;
+            });
+        }
         $help = $this->run(["$directory/mosquitto.exe", '-h'], 10, true, '', 'The Windows broker version could not be determined.', $directory);
         if (preg_match('/^mosquitto version (2\.1\.\d+)(?:\s|$)/m', $help, $version) !== 1) {
             throw new RuntimeException('Adoption requires the official Mosquitto 2.1 Windows x64 runtime.');
@@ -171,7 +180,8 @@ PS, true, 'No supported Windows Mosquitto service was found.', false);
                 throw new RuntimeException('The Windows service has changed. Check it again before adopting it.');
             }
             // Publish the rollback instructions before changing the original service.
-            $this->writeFile($pending, json_encode($source, JSON_THROW_ON_ERROR));
+            $this->writeFile($pending, json_encode(array_intersect_key($source, array_flip(['image', 'mode', 'delayed', 'running'])), JSON_THROW_ON_ERROR));
+            $this->saveAdoptionProfile($source);
             $this->changeAdoptionService($source, false);
             $this->validateAdoptionPaths($source['credentials'] === null ? [] : [$source['credentials']], $source['database']);
             if ($source['running'] || is_file($source['database'])) {
@@ -223,6 +233,7 @@ PS, true, 'No supported Windows Mosquitto service was found.', false);
             }
             $this->removeWorkDirectory($this->directory . '/runtime');
             $this->removeWorkDirectory($this->directory . '/adoption-files');
+            $this->removeAdoptionProfile();
             if ($this->hasRuntime() || !@unlink($pending)) {
                 throw new RuntimeException('The imported files could not be removed.');
             }
@@ -268,7 +279,7 @@ PS;
     {
         $this->powershell(self::MANAGE_ACCESS . "\n" . <<<'PS'
 Set-BrokerAccess (Get-Item -LiteralPath $brokerDirectory -Force)
-foreach ($name in 'credentials', 'mosquitto.db', 'mosquitto.conf', 'adoption-pending.json', 'adopted.json', 'bridge-monitor.json') {
+foreach ($name in 'credentials', 'mosquitto.db', 'mosquitto.conf', 'adoption-pending.json', 'adopted.json', 'adoption-profile.json', 'bridge-monitor.json') {
     $path = Join-Path $brokerDirectory $name
     if (Test-Path -LiteralPath $path) {
         $item = Get-Item -LiteralPath $path -Force
@@ -276,7 +287,7 @@ foreach ($name in 'credentials', 'mosquitto.db', 'mosquitto.conf', 'adoption-pen
         Set-BrokerAccess $item
     }
 }
-Get-ChildItem -LiteralPath $brokerDirectory -Filter 'tls-*.pem' -Force | Where-Object Name -cmatch '^tls-[0-9a-f]{64}\.pem$' | ForEach-Object {
+Get-ChildItem -LiteralPath $brokerDirectory -Force | Where-Object Name -cmatch '^(tls-[0-9a-f]{64}\.pem|acl-[0-9a-f]{64}\.conf)$' | ForEach-Object {
     if ($_.PSIsContainer) { throw 'Unexpected broker file type' }
     Set-BrokerAccess $_
 }

@@ -44,6 +44,7 @@ class MQTT5Socket extends IPSModuleStrict
             $this->RegisterPropertyString('KeyPassword', '');
             $this->RegisterTimer('TransportTick', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'TransportTick\', 0);');
             $this->RegisterMessage(0, IPS_KERNELSTARTED);
+            $this->RegisterMessage(0, IPS_KERNELSHUTDOWN);
         }, true);
     }
 
@@ -69,6 +70,9 @@ class MQTT5Socket extends IPSModuleStrict
             parent::MessageSink($TimeStamp, $SenderID, $Message, $Data);
             if ($Message === IPS_KERNELSTARTED) {
                 $this->ApplyChanges();
+            } elseif ($Message === IPS_KERNELSHUTDOWN) {
+                $this->SetTimerInterval('TransportTick', 0);
+                $this->withWorker(fn () => $this->disconnect($this->mayDisconnectGracefully()), 5000);
             }
         }, true, ['SymconMeldung' => $Message]);
     }
@@ -123,7 +127,7 @@ class MQTT5Socket extends IPSModuleStrict
         $this->withWorker(function (): void
         {
             $this->SetTimerInterval('TransportTick', 0);
-            $this->disconnect();
+            $this->disconnect($this->mayDisconnectGracefully());
             $this->SetStatus(IS_INACTIVE);
             $this->SetBuffer('RetryAfter', '0');
             $this->notify('Close');
@@ -192,8 +196,9 @@ class MQTT5Socket extends IPSModuleStrict
             if ($token !== '') {
                 if (time() !== (int) $this->GetBuffer('LastTick')) {
                     $this->SetBuffer('LastTick', (string) time());
-                    if (!$this->handleReply($worker, $this->notify('Tick', $token))) {
-                        $this->retry($token);
+                    $reply = $this->notify('Tick', $token);
+                    if (!$this->handleReply($worker, $reply)) {
+                        $this->retry($token, graceful: ($reply['Graceful'] ?? false) === true);
                         return;
                     }
                 }
@@ -304,9 +309,9 @@ class MQTT5Socket extends IPSModuleStrict
         }
     }
 
-    private function retry(string $token, ?string $error = null, int $status = IS_INACTIVE): void
+    private function retry(string $token, ?string $error = null, int $status = IS_INACTIVE, bool $graceful = false): void
     {
-        $this->disconnect();
+        $this->disconnect($graceful);
         $this->SetStatus($status);
         $this->SetBuffer('RetryAfter', (string) (time() + self::RETRY_SECONDS));
         $this->SetTimerInterval('TransportTick', self::CONNECT_INTERVAL);
@@ -328,14 +333,20 @@ class MQTT5Socket extends IPSModuleStrict
         return json_decode($this->GetBuffer('Worker'), true);
     }
 
-    private function disconnect(): void
+    private function mayDisconnectGracefully(): bool
+    {
+        $token = $this->GetBuffer('Connection');
+        return $token !== '' && ($this->notify('Disconnect', $token)['Graceful'] ?? false) === true;
+    }
+
+    private function disconnect(bool $graceful = false): void
     {
         $worker = $this->worker();
         $this->SetBuffer('Worker', '');
         $this->locked(fn () => $this->clearQueue());
         if ($worker !== null) {
             try {
-                Transport::request($worker, '/stop');
+                Transport::request($worker, '/stop', $graceful ? "\xe0\x00" : '');
             } catch (RuntimeException) {
                 // A former worker exits automatically when its control socket is no longer polled.
             }

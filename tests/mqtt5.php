@@ -442,7 +442,73 @@ function checkMqtt5PersistentSession(string $modulePath, string $libraryId): voi
     $state['closedAt'] = microtime(true) - 3;
     $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
     check($client->GetPublishStatus($shortened)['Status'] === 'aborted', 'The broker-negotiated session expiry must override the configured interval.');
+    $transport('Open', 'seventh', '', 10002);
+    $transport('Frame', 'seventh', "\x20\x03\x00\x00\x00", 10002);
+    $transport('Frame', 'seventh', "\x90\x04\x00\x01\x00\x02", 10002);
+    $added = $client->Subscribe('runtime/#', 1);
+    $transport('Frame', 'seventh', Packet::frame(0x90, pack('n', $added) . "\x00\x01"), 10002);
+    check($client->GetSubscriptionConfirmation($added) === ['PacketId' => $added, 'Operation' => 'subscribe', 'Topic' => 'runtime/#', 'ReasonCode' => 1], 'A script must be able to read its SUBACK.');
+    $removed = $client->Unsubscribe('fixture/#');
+    $transport('Frame', 'seventh', Packet::frame(0xb0, pack('n', $removed) . "\x00\x00"), 10002);
+    check($client->GetSubscriptionConfirmation($removed) === ['PacketId' => $removed, 'Operation' => 'unsubscribe', 'Topic' => 'fixture/#', 'ReasonCode' => 0], 'A script must be able to read its UNSUBACK.');
+    $transport('Close', 'seventh', '', 10002);
+    $transport('Open', 'eighth', '', 10002);
+    $restored = $transport('Frame', 'eighth', "\x20\x03\x00\x00\x00", 10002);
+    check(str_contains($restored, 'runtime/#') && !str_contains($restored, 'fixture/#'), 'A fresh broker session must restore runtime subscriptions and removals.');
+    $client->ApplyChanges();
+    $transport('Open', 'ninth', '', 10002);
+    $restored = $transport('Frame', 'ninth', "\x20\x03\x00\x00\x00", 10002);
+    check(!str_contains($restored, 'runtime/#') && str_contains($restored, 'fixture/#'), 'Applying the configuration must restore configured subscriptions as the sole source.');
     $client->Destroy();
+}
+
+function checkBrokerLastWill(int $port, #[SensitiveParameter] string $password): void
+{
+    $watch = mqttConnect($port, 5, 'mqtt-test', $password);
+    stream_set_timeout($watch, 6);
+    $topic = 'will-fixture/' . bin2hex(random_bytes(5));
+    sendPacket($watch, 0x82, "\0\x01\0" . mqttString($topic . '/#') . "\0");
+    check(readPacket($watch)[0] === 0x90, 'The Will subscriber must be ready.');
+    $worker = Transport::start('127.0.0.1:' . $port, null, IPS_GetKernelDir());
+    try {
+        foreach ([false, true] as $graceful) {
+            $connection = $graceful ? null : stream_socket_client('tcp://127.0.0.1:' . $port);
+            $willTopic = $topic . ($graceful ? '/graceful' : '/abrupt');
+            $wire = Packet::connect('will-' . bin2hex(random_bytes(4)), 'mqtt-test', $password, 20, 10, false, [
+                'topic' => $willTopic, 'payload' => 'offline', 'qos' => 1, 'retain' => true, 'delay' => 2
+            ]);
+            if ($graceful) {
+                check(Transport::request($worker, '/send', $wire)[0] === 204, 'The worker must send CONNECT with the Will.');
+                $deadline = microtime(true) + 4;
+                do {
+                    $response = Transport::request($worker, '/poll');
+                    if ($response[0] === 200) {
+                        break;
+                    }
+                    usleep(10000);
+                } while (microtime(true) < $deadline);
+                check($response[0] === 200 && str_starts_with($response[1], "\x20"), 'The Will connection was not established.');
+                check(Transport::request($worker, '/stop', "\xe0\x00")[0] === 204, 'The worker must write a normal MQTT DISCONNECT before stopping.');
+            } else {
+                fwrite($connection, $wire);
+                check(readPacket($connection)[0] === 0x20, 'The Will connection was not established.');
+                fclose($connection);
+            }
+            $read = [$watch];
+            $write = $error = null;
+            check(stream_select($read, $write, $error, $graceful ? 3 : 0, $graceful ? 0 : 200000) === 0, 'Last Will must honor the delay and be suppressed on orderly disconnect.');
+            if (!$graceful) {
+                check(readPacket($watch)[1] === mqttString($willTopic) . "\0offline", 'The delayed Will must be sent after an abrupt disconnect.');
+            }
+        }
+    } finally {
+        fclose($watch);
+        try {
+            Transport::request($worker, '/stop');
+        } catch (RuntimeException) {
+            // The graceful stop already closed the control socket.
+        }
+    }
 }
 
 function checkBridgeConfiguration(): void
@@ -540,11 +606,88 @@ function checkBrokerBridge(array $definition, int $first, int $firstPort, #[Sens
         check($online['since'] !== '–' && $rejected['since'] !== '–', 'The last actual state transition must be dated.');
         IPS_RequestAction($second, 'SaveBridgeCredentials', json_encode(['name' => 'peer', 'username' => 'mqtt-test', 'password' => $password], JSON_THROW_ON_ERROR));
         checkBrokerTls($first, $firstPort, $second, $secondPort, $directory, $password);
+        checkImportedProfile($first, $firstPort, $second, $secondPort, $directory, $password);
     } finally {
         IPS_RequestAction($second, 'Stop', 0);
         IPS_DeleteInstance($second);
         resetTestDirectory($directory);
     }
+}
+
+function checkBrokerAccounts(int $instance, int $port, string $directory, #[SensitiveParameter] string $password): void
+{
+    $bob = bin2hex(random_bytes(12));
+    $before = file_get_contents($directory . '/credentials');
+    IPS_RequestAction($instance, 'SaveCredentials', json_encode(['username' => 'reader', 'password' => $bob], JSON_THROW_ON_ERROR));
+    $credentials = file_get_contents($directory . '/credentials');
+    check(str_contains($credentials, trim($before)) && str_contains($credentials, 'reader:$'), 'Adding an account must keep the original password hash.');
+    IPS_SetProperty($instance, 'TopicRules', json_encode([
+        ['User' => 'mqtt-test', 'Topic' => 'acl/allowed/#', 'Access' => 'readwrite'],
+        ['User' => 'reader', 'Topic' => 'acl/allowed/#', 'Access' => 'read']
+    ], JSON_THROW_ON_ERROR));
+    IPS_SetProperty($instance, 'UseTopicAcl', true);
+    IPS_ApplyChanges($instance);
+    IPS_RequestAction($instance, 'Start', 0);
+    $configuration = file_get_contents($directory . '/mosquitto.conf');
+    check(preg_match('/^certfile (tls-[0-9a-f]{64}\.pem)$/m', $configuration, $cert) === 1
+        && preg_match('/^acl_file (acl-[0-9a-f]{64}\.conf)$/m', $configuration, $acl) === 1, 'The applied configuration must use the ACL and TLS files.');
+    $ca = $directory . '/' . $cert[1];
+    $file = $directory . '/' . $acl[1];
+    $savedAcl = file_get_contents($file);
+    $reader = mqttConnect($port, 5, 'reader', $bob, caFile: $ca);
+    $publisher = mqttConnect($port, 5, 'mqtt-test', $password, caFile: $ca);
+    try {
+        $topic = 'acl/allowed/example';
+        sendPacket($reader, 0x82, "\0\x01\0" . mqttString($topic) . "\0");
+        check(readPacket($reader)[0] === 0x90, 'The read-only account must subscribe.');
+        sendPacket($publisher, 0x30, mqttString($topic) . "\0permitted");
+        check(readPacket($reader)[1] === mqttString($topic) . "\0permitted", 'The account must be able to read a permitted topic.');
+        sendPacket($reader, 0x32, mqttString($topic) . "\0\x02\0denied");
+        $ack = readPacket($reader);
+        check($ack[0] === 0x40 && ($ack[1][2] ?? '') === "\x87", 'The read-only account must be denied publishing.');
+    } finally {
+        fclose($reader);
+        fclose($publisher);
+    }
+    IPS_RequestAction($instance, 'Stop', 0);
+    IPS_RequestAction($instance, 'DeleteCredentials', 'reader');
+    $after = file_get_contents($directory . '/credentials');
+    check(!str_contains($after, 'reader:') && str_contains($after, trim($before)), 'Deleting one account must preserve the other account.');
+    file_put_contents($directory . '/credentials', $credentials);
+    file_put_contents($file, $savedAcl);
+    IPS_RequestAction($instance, 'StartOnBoot', 0);
+    check(statusIs($instance, IS_ACTIVE) && mqttConnectionTest($instance, 'reader', $bob) === 'MQTT connection successful.', 'Restored account and ACL files must remain usable at autostart.');
+}
+
+function checkImportedProfile(int $first, int $firstPort, int $second, int $secondPort, string $directory, #[SensitiveParameter] string $password): void
+{
+    [$reservation, $extra] = availablePort(brokerListener: true);
+    fclose($reservation);
+    $tls = createTlsFixture($directory, 'imported');
+    $firstDirectory = rtrim(IPS_GetKernelDir(), '/\\') . '/MosquittoBroker/' . $first;
+    $firstConfig = file_get_contents($firstDirectory . '/mosquitto.conf');
+    preg_match('/^certfile (tls-[0-9a-f]{64}\.pem)$/m', $firstConfig, $match);
+    $configuration = "listener $secondPort 127.0.0.1\nlistener $extra 127.0.0.1\ncertfile {$tls['certificate']}\nkeyfile {$tls['key']}\n"
+        . "connection imported\naddress 127.0.0.1:$firstPort\nremote_clientid original-fixture-id\nbridge_protocol_version mqttv50\n"
+        . "bridge_cafile $firstDirectory/{$match[1]}\nremote_username mqtt-test\nremote_password $password\ntopic import-fixture/# out 1\n";
+    [, $profile] = \Burki24\MosquittoBroker\AdoptionProfile::split($configuration);
+    $profile = \Burki24\MosquittoBroker\AdoptionProfile::snapshot($profile, static fn (string $path): string => $path);
+    $parent = IPS\InstanceManager::getInstanceInterface($second);
+    $broker = new ReflectionMethod($parent, 'broker')->invoke($parent);
+    new ReflectionMethod($broker, 'saveAdoptionProfile')->invoke($broker, ['profile' => $profile]);
+    $account = bin2hex(random_bytes(12));
+    IPS_RequestAction($second, 'SaveCredentials', json_encode(['username' => 'import-user', 'password' => $account], JSON_THROW_ON_ERROR));
+    IPS_SetProperty($second, 'Bridges', '[]');
+    IPS_ApplyChanges($second);
+    IPS_RequestAction($second, 'Start', 0);
+    check(statusIs($second, IS_ACTIVE), 'The adopted TLS profile with a second listener and outgoing bridge must start.');
+    fclose(mqttConnect($secondPort, 5, 'import-user', $account));
+    fclose(mqttConnect($extra, 5, 'import-user', $account, caFile: $tls['certificate']));
+    awaitBridgeStatus($second, 'imported', 'Connected', '–');
+    IPS_RequestAction($second, 'Stop', 0);
+    rename($tls['key'], $tls['key'] . '.retired');
+    IPS_RequestAction($second, 'Start', 0);
+    check(statusIs($second, IS_ACTIVE), 'The adopted listeners must start with the managed key when the source path is gone.');
 }
 
 function awaitBridgeStatus(int $instance, string $name, string $state, string $error): array

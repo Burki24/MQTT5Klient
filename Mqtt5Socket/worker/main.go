@@ -106,7 +106,7 @@ func serve() {
 
 	relay := &transport{
 		token: config.Token, lastCall: time.Now(), stop: make(chan struct{}),
-		start: make(chan string, 1), incoming: make(chan frame, 2), outgoing: make(chan []byte, receiveMaximum),
+		start: make(chan string, 1), incoming: make(chan frame, 2), outgoing: make(chan outgoingFrame, receiveMaximum),
 		held: make(map[uint16][]byte),
 	}
 	server := http.Server{
@@ -124,6 +124,11 @@ type frame struct {
 	err  string
 }
 
+type outgoingFrame struct {
+	wire []byte
+	done chan bool
+}
+
 type transport struct {
 	token    string
 	mu       sync.Mutex
@@ -135,7 +140,7 @@ type transport struct {
 	current  []byte
 	held     map[uint16][]byte
 	incoming chan frame
-	outgoing chan []byte
+	outgoing chan outgoingFrame
 }
 
 func (t *transport) monitor(server *http.Server) {
@@ -196,9 +201,13 @@ func (t *transport) connect(config configuration) {
 func (t *transport) write(socket net.Conn) {
 	for {
 		select {
-		case wire := <-t.outgoing:
+		case frame := <-t.outgoing:
 			_ = socket.SetWriteDeadline(time.Now().Add(connectTimeout))
-			if _, err := socket.Write(wire); err != nil {
+			written, err := socket.Write(frame.wire)
+			if frame.done != nil {
+				frame.done <- err == nil && written == len(frame.wire)
+			}
+			if err != nil || written != len(frame.wire) {
 				_ = socket.Close()
 				return
 			}
@@ -255,7 +264,7 @@ func (t *transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		select {
-		case t.outgoing <- wire:
+		case t.outgoing <- outgoingFrame{wire: wire}:
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -263,7 +272,26 @@ func (t *transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/hold", "/release":
 		t.acknowledge(w, r)
 	case "/stop":
-		w.WriteHeader(http.StatusNoContent)
+		wire, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2))
+		status := http.StatusNoContent
+		if err == nil && bytes.Equal(wire, []byte{0xe0, 0x00}) {
+			done := make(chan bool, 1)
+			timer := time.NewTimer(250 * time.Millisecond)
+			defer timer.Stop()
+			status = http.StatusServiceUnavailable
+			select {
+			case t.outgoing <- outgoingFrame{wire: wire, done: done}:
+				select {
+				case ok := <-done:
+					if ok {
+						status = http.StatusNoContent
+					}
+				case <-timer.C:
+				}
+			case <-timer.C:
+			}
+		}
+		w.WriteHeader(status)
 		select {
 		case <-t.stop:
 		default:

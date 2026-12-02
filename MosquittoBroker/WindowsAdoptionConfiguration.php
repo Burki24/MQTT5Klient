@@ -10,10 +10,11 @@ final class WindowsAdoptionConfiguration
 {
     public static function read(#[\SensitiveParameter] string $configuration, string $sourceDirectory): array
     {
+        [$configuration, $profile] = AdoptionProfile::split($configuration);
         $options = [];
         $allowed = [
             'listener', 'protocol', 'allow_anonymous', 'persistence', 'persistence_location', 'persistence_file',
-            'plugin', 'plugin_opt_password_file', 'log_dest'
+            'plugin', 'global_plugin', 'plugin_opt_password_file', 'log_dest'
         ];
         foreach (explode("\n", $configuration) as $line) {
             $line = trim($line, " \t\r");
@@ -31,14 +32,15 @@ final class WindowsAdoptionConfiguration
         if (preg_match('/\A([0-9]{1,5})[ \t]+(127\.0\.0\.1|0\.0\.0\.0)\z/D', $options['listener'] ?? '', $listener) !== 1
             || (int) $listener[1] < 1 || (int) $listener[1] > 65535
             || ($options['protocol'] ?? 'mqtt') !== 'mqtt') {
-            throw new RuntimeException('Adoption requires one IPv4 MQTT listener.');
+            throw new RuntimeException('Adoption requires an IPv4 MQTT listener.');
         }
         $allowLan = $listener[2] === '0.0.0.0';
         $login = $options['allow_anonymous'] ?? '';
         $credentials = $options['plugin_opt_password_file'] ?? null;
-        $plugin = $options['plugin'] ?? null;
-        if (($login === 'false' && ($credentials === null || $plugin === null))
-            || ($login === 'true' && ($allowLan || $credentials !== null || $plugin !== null))
+        $plugin = $options['global_plugin'] ?? $options['plugin'] ?? null;
+        if (isset($options['global_plugin'], $options['plugin'])
+            || ($login === 'false' && ($credentials === null || $plugin === null))
+            || ($login === 'true' && ($allowLan || in_array('0.0.0.0', array_column($profile['listeners'] ?? [], 'address'), true) || $credentials !== null || $plugin !== null))
             || !in_array($login, ['true', 'false'], true)
             || ($plugin !== null && strcasecmp(str_replace('\\', '/', $plugin), $sourceDirectory . '/mosquitto_password_file.dll') !== 0)) {
             throw new RuntimeException('Adoption requires local anonymous access or a standard Mosquitto password file.');
@@ -57,10 +59,10 @@ final class WindowsAdoptionConfiguration
             'allowLan'    => $allowLan,
             'database'    => self::absolutePath(rtrim($options['persistence_location'], '\\/') . '/' . $database),
             'credentials' => $credentials === null ? null : self::absolutePath($credentials)
-        ];
+        ] + ($profile === [] ? [] : ['profile' => $profile]);
     }
 
-    private static function absolutePath(string $path): string
+    public static function absolutePath(string $path): string
     {
         $path = rtrim(str_replace('\\', '/', $path), '/');
         if (preg_match('/\A[A-Za-z]:\/[^:\x00-\x1f*?"<>|]+\z/D', $path) !== 1) {

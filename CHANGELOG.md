@@ -2,6 +2,10 @@
 
 ## Neu
 
+- **MQTT 5 Client** unterstützt einen konfigurierbaren Last Will mit Topic, Inhalt, QoS, Retain und Will-Verzögerung.
+- **MQTT 5 Client** kann einzelne Filter aus Skripten an- und abmelden, MQTT-Bestätigungen abfragen und die Änderungen beim Wiederverbinden anwenden.
+- **Mosquitto Broker** verwaltet mehrere Konten mit optionalen Lese- und Schreibrechten pro Topic-Filter. Beim Ändern eines Kontos bleiben die übrigen Passwort-Hashes erhalten.
+- **Mosquitto Broker** übernimmt unterstützte TLS-Anschlüsse, weitere MQTT-Listener und vorhandene Bridges eines lokalen Brokers unter Windows, auf dem Raspberry Pi und unter SymOS. Die Vorschau zeigt Anschlüsse und Bridge-Ziele.
 - **Mosquitto Broker** zeigt für jede angewendete Bridge Ziel, Verbindungszustand, letzte Zustandsänderung und den letzten bekannten Betriebsfehler an.
 - **Mosquitto Broker** unterstützt TLS am MQTT-Port und für ausgehende MQTT‑5-Bridges. Die Konsole importiert PEM-Dateien, prüft den aktiven TLS-Port und sichert das importierte Material im Symcon-Vollbackup.
 - **MQTT 5 Client** stellt die ausgehandelten Broker-Grenzen für QoS, Paketgröße, Empfangsfenster und gespeicherte Nachrichten über `MOSQ5_GetBrokerCapabilities` bereit.

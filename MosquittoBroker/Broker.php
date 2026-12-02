@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Burki24\MosquittoBroker;
 
+use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\Transport;
 use FilesystemIterator;
 use RecursiveDirectoryIterator;
@@ -13,6 +14,7 @@ use Throwable;
 
 require_once __DIR__ . '/BridgeConfiguration.php';
 require_once __DIR__ . '/TlsConfiguration.php';
+require_once __DIR__ . '/AdoptionProfile.php';
 require_once __DIR__ . '/../Mqtt5Client/Packet.php';
 require_once __DIR__ . '/../Mqtt5Socket/Transport.php';
 
@@ -20,6 +22,7 @@ abstract class Broker
 {
     public const VERSION = '2.1.4';
     private const BRIDGE_MONITOR = 'bridge-monitor.json';
+    private const ADOPTED_PROFILE = 'adoption-profile.json';
     private const BRIDGE_MONITOR_FAILED = 'The bridge monitoring process could not start.';
 
     public function __construct(
@@ -27,7 +30,9 @@ abstract class Broker
         private readonly string $bridges = '[]',
         #[\SensitiveParameter]
         private readonly string $bridgeCredentials = '{}',
-        private readonly array $tls = []
+        private readonly array $tls = [],
+        private readonly ?string $topicRules = null,
+        private readonly bool $useAdoptedProfile = true
     ) {
     }
 
@@ -74,7 +79,8 @@ abstract class Broker
             $this->directory . '/mosquitto.conf',
             $this->persistenceFile(),
             $this->directory . '/adoption-pending.json',
-            $this->directory . '/adopted.json'
+            $this->directory . '/adopted.json',
+            $this->directory . '/' . self::ADOPTED_PROFILE
         ] as $path) {
             if (file_exists($path) || is_link($path)) {
                 return false;
@@ -141,6 +147,7 @@ abstract class Broker
         $trialConfig = $running || $update ? $this->appliedConfiguration() : null;
         if ($update && !$running && $trialConfig === null) {
             $trialConfig = $this->configuration($port, $allowLan);
+            $this->saveTopicAcl();
         }
         $listener = $this->configurationListener($trialConfig);
         if (($running || $update) && $listener === null) {
@@ -204,6 +211,11 @@ abstract class Broker
         return $this->tlsFiles() !== [];
     }
 
+    public function hasAdoptedProfile(): bool
+    {
+        return is_file($this->directory . '/' . self::ADOPTED_PROFILE);
+    }
+
     public function importTls(array $paths, bool $bridge): array
     {
         $files = TlsConfiguration::import($paths, $bridge);
@@ -237,6 +249,14 @@ abstract class Broker
             return;
         }
         $used = TlsConfiguration::namesInConfiguration($applied ?? '');
+        $profile = $this->adoptionProfile();
+        foreach (['listeners', 'bridges'] as $group) {
+            foreach ($profile[$group] ?? [] as $entry) {
+                foreach ($entry['tls'] as $name) {
+                    $used[] = $name;
+                }
+            }
+        }
         foreach ([$this->tls['listener'] ?? [], ...array_values($this->tls['bridges'] ?? [])] as $profile) {
             if (!is_array($profile)) {
                 return;
@@ -260,29 +280,28 @@ abstract class Broker
             throw new RuntimeException('Install Mosquitto before setting credentials.');
         }
         // Restrict the input to bytes that mosquitto_passwd reads consistently on Windows.
-        if (preg_match('/\A[A-Za-z0-9_.@-]{1,64}\z/D', $username) !== 1 || str_starts_with($username, '-')
+        if (!self::validAccount($username)
             || preg_match('/\A[!-~][ -~]{10,126}[!-~]\z/D', $password) !== 1) {
             throw new RuntimeException('Enter a valid account name and 12 to 128 printable ASCII password characters without leading or trailing spaces.');
         }
 
-        $temporary = $this->directory . '/credentials-' . bin2hex(random_bytes(8));
-        try {
-            $this->run([
-                ...$this->passwordCommand($this->directory . '/' . $this->runtimeName()), '-c', $temporary, $username
-            ], 10, false, $password . "\n" . $password . "\n");
-            $contents = @file_get_contents($temporary);
-            if (!is_string($contents) || !str_starts_with($contents, $username . ':$')) {
-                throw new RuntimeException('The MQTT credentials could not be saved.');
-            }
-            $this->protectCredentials($temporary);
-            if (!@rename($temporary, $this->directory . '/credentials')) {
-                throw new RuntimeException('The MQTT credentials could not be saved.');
-            }
-        } finally {
-            if (is_file($temporary)) {
-                @unlink($temporary);
-            }
+        $this->changeCredentials($username, $password);
+    }
+
+    public function deleteCredentials(string $username): void
+    {
+        if (!self::validAccount($username) || !in_array($username, $this->accounts(), true) || !$this->isInstalled()) {
+            throw new RuntimeException('Select an existing MQTT account.');
         }
+        $this->changeCredentials($username, null);
+    }
+
+    public function accounts(): array
+    {
+        if (!$this->hasCredentials()) {
+            return [];
+        }
+        return $this->accountNames($this->directory . '/credentials');
     }
 
     public function configuration(int $port, bool $allowLan): string
@@ -300,6 +319,7 @@ abstract class Broker
             throw new RuntimeException('Save MQTT credentials before enabling access from the local network.');
         }
 
+        $profile = $this->useAdoptedProfile ? $this->adoptionProfile() : [];
         $bridges = BridgeConfiguration::render(
             $this->bridges,
             $this->bridgeCredentials,
@@ -308,17 +328,50 @@ abstract class Broker
             $this->tls['bridges'] ?? [],
             $this->directory
         );
+        $managedBridges = BridgeConfiguration::applied($bridges);
+        $importedBridges = AdoptionProfile::renderBridges($profile['bridges'] ?? [], $this->directory);
+        $importedIdentities = BridgeConfiguration::applied($importedBridges);
+        if (array_intersect_key($managedBridges, $importedIdentities) !== []
+            || array_intersect(array_column($managedBridges, 'name'), array_column($importedIdentities, 'name')) !== []) {
+            throw new RuntimeException('An imported bridge already uses this name or local client ID.');
+        }
+        $listeners = [$port, ...array_column(array_slice($profile['listeners'] ?? [], 1), 'port')];
+        foreach (array_merge($managedBridges, $importedIdentities) as $bridge) {
+            [$host, $targetPort] = explode(':', $bridge['target']);
+            if (in_array((int) $targetPort, $listeners, true) && (str_starts_with($host, '127.') || rtrim($host, '.') === 'localhost')) {
+                throw new RuntimeException('A bridge must not connect to a listener of its own broker.');
+            }
+        }
+        $bridges .= $importedBridges;
         $address = $allowLan ? '0.0.0.0' : '127.0.0.1';
         $log = $bridges === '' ? "log_dest none\n" : "log_dest stderr\nlog_type error\nlog_type notice\nlog_type debug\n";
         $config = "listener $port $address\nprotocol mqtt\npersistence true\n" . $log . $this->platformConfiguration();
         $config .= $credentials === null ? "allow_anonymous true\n" : "allow_anonymous false\n"
             . $this->passwordConfiguration()
             . "# Credentials SHA-256: $credentials\n";
-        if ($this->tls['enabled'] ?? false) {
+        [$acl] = $this->topicAcl();
+        if ($acl !== '') {
+            $config .= "acl_file $acl\n";
+        }
+        $primaryTls = ($this->tls['enabled'] ?? false) ? ($this->tls['listener'] ?? []) : ($profile['listeners'][0]['tls'] ?? null);
+        if ($primaryTls !== null && ($primaryTls !== [] || ($this->tls['enabled'] ?? false))) {
             if (!extension_loaded('openssl')) {
                 throw new RuntimeException('TLS setup and verification require the PHP OpenSSL extension.');
             }
-            $config .= TlsConfiguration::listener($this->tls['listener'] ?? [], $this->directory);
+            $config .= TlsConfiguration::listener($primaryTls, $this->directory);
+            $version = $profile['listeners'][0]['version'] ?? '';
+            $config .= $version === '' ? '' : "tls_version $version\n";
+        }
+        foreach (array_slice($profile['listeners'] ?? [], 1) as $listener) {
+            $address = $listener['address'];
+            if ($listener['port'] === $port || ($address === '0.0.0.0' && $credentials === null)) {
+                throw new RuntimeException('The imported listeners need distinct ports and authentication for LAN access.');
+            }
+            $config .= "listener {$listener['port']} $address\nprotocol mqtt\n";
+            if ($listener['tls'] !== []) {
+                $config .= TlsConfiguration::listener($listener['tls'], $this->directory);
+                $config .= $listener['version'] === '' ? '' : "tls_version {$listener['version']}\n";
+            }
         }
         return $config . $bridges;
     }
@@ -332,6 +385,11 @@ abstract class Broker
     public function appliedListener(): ?array
     {
         return $this->configurationListener($this->appliedConfiguration());
+    }
+
+    public function appliedListeners(): array
+    {
+        return $this->configurationListeners($this->appliedConfiguration());
     }
 
     public function bridgeDiagnostics(bool $running): array
@@ -367,7 +425,7 @@ abstract class Broker
     public function checkPort(int $port, bool $allowLan): bool
     {
         $this->validatePort($port);
-        if ($port === ($this->appliedListener()['port'] ?? null) && $this->isRunning()) {
+        if (in_array($port, array_column($this->appliedListeners(), 'port'), true) && $this->isRunning()) {
             return true;
         }
         $this->requireAvailablePort($port, $allowLan);
@@ -414,6 +472,7 @@ abstract class Broker
             throw new RuntimeException('Install Mosquitto before starting the broker.');
         }
         $config = $this->configuration($port, $allowLan);
+        $this->saveTopicAcl();
         $previous = $this->appliedConfiguration();
         $running = $this->isRunning();
         if ($running && $previous === null) {
@@ -423,8 +482,11 @@ abstract class Broker
             return;
         }
         $previousPort = $this->configurationListener($previous)['port'] ?? null;
-        if (!$running || $port !== $previousPort) {
-            $this->requireAvailablePort($port, $allowLan);
+        $currentPorts = $running ? array_column($this->configurationListeners($previous), 'port') : [];
+        foreach ($this->configurationListeners($config) as $listener) {
+            if (!in_array($listener['port'], $currentPorts, true)) {
+                $this->requireAvailablePort($listener['port'], $listener['address'] === '0.0.0.0');
+            }
         }
 
         if ($running) {
@@ -452,6 +514,34 @@ abstract class Broker
 
     abstract protected function prepareDirectory(): void;
 
+    protected function saveAdoptionProfile(#[\SensitiveParameter] array $source): void
+    {
+        if (!isset($source['profile'])) {
+            return;
+        }
+        if (!$this->useAdoptedProfile) {
+            throw new RuntimeException('Enable the imported broker profile before confirming adoption.');
+        }
+        $profile = AdoptionProfile::mapTls($source['profile'], function (array $files, bool $bridge): array
+        {
+            $imported = $this->importTls($files['paths'], $bridge);
+            if ($imported !== $files['files']) {
+                throw new RuntimeException('The source TLS files have changed. Check the broker again before adopting it.');
+            }
+            return $imported;
+        });
+        $this->writeFile($this->directory . '/' . self::ADOPTED_PROFILE, json_encode($profile, JSON_THROW_ON_ERROR));
+    }
+
+    protected function removeAdoptionProfile(): void
+    {
+        $path = $this->directory . '/' . self::ADOPTED_PROFILE;
+        if ((is_file($path) || is_link($path)) && !@unlink($path)) {
+            throw new RuntimeException('The imported files could not be removed.');
+        }
+        $this->pruneTlsFiles();
+    }
+
     protected function tlsFiles(): array
     {
         if (!$this->directoryExists($this->directory)) {
@@ -460,6 +550,20 @@ abstract class Broker
         $files = [];
         foreach (new FilesystemIterator($this->directory) as $entry) {
             if (TlsConfiguration::isFileName($entry->getFilename())) {
+                $files[] = $entry->getPathname();
+            }
+        }
+        return $files;
+    }
+
+    protected function aclFiles(): array
+    {
+        if (!$this->directoryExists($this->directory)) {
+            return [];
+        }
+        $files = [];
+        foreach (new FilesystemIterator($this->directory) as $entry) {
+            if (preg_match('/\Aacl-[0-9a-f]{64}\.conf\z/', $entry->getFilename()) === 1) {
                 $files[] = $entry->getPathname();
             }
         }
@@ -476,7 +580,7 @@ abstract class Broker
 
     protected function passwordConfiguration(): string
     {
-        return 'plugin ' . $this->passwordPlugin() . "\nplugin_opt_password_file credentials\n";
+        return 'global_plugin ' . $this->passwordPlugin() . "\nplugin_opt_password_file credentials\n";
     }
 
     abstract protected function launch(int $port): void;
@@ -679,7 +783,8 @@ abstract class Broker
             if (@file_put_contents($temporary, $contents) !== strlen($contents)) {
                 throw new RuntimeException('A broker configuration file could not be saved.');
             }
-            if (in_array(basename($path), ['mosquitto.conf', self::BRIDGE_MONITOR], true) || TlsConfiguration::isFileName(basename($path))) {
+            if (in_array(basename($path), ['mosquitto.conf', self::BRIDGE_MONITOR, self::ADOPTED_PROFILE], true) || TlsConfiguration::isFileName(basename($path))
+                || preg_match('/\Aacl-[0-9a-f]{64}\.conf\z/', basename($path)) === 1) {
                 $this->protectConfiguration($temporary);
             }
             if (!@rename($temporary, $path)) {
@@ -709,6 +814,108 @@ abstract class Broker
             }
         }
         @rmdir($directory);
+    }
+
+    private function accountNames(string $path): array
+    {
+        $file = @fopen($path, 'rb');
+        if ($file === false) {
+            throw new RuntimeException('The MQTT credentials could not be read.');
+        }
+        $names = [];
+        try {
+            while (($line = fgets($file)) !== false) {
+                $parts = explode(':', $line, 2);
+                if (isset($parts[1]) && !str_starts_with($parts[0], '#')) {
+                    $names[] = $parts[0];
+                }
+            }
+        } finally {
+            fclose($file);
+        }
+        return $names;
+    }
+
+    private function changeCredentials(string $username, #[\SensitiveParameter] ?string $password): void
+    {
+        $path = $this->directory . '/credentials';
+        $temporary = $path . '-' . bin2hex(random_bytes(8));
+        $existing = $this->hasCredentials();
+        try {
+            if ($existing && !@copy($path, $temporary)) {
+                throw new RuntimeException('The MQTT credentials could not be saved.');
+            }
+            $options = $password === null ? ['-D'] : ($existing ? [] : ['-c']);
+            $this->run([
+                ...$this->passwordCommand($this->directory . '/' . $this->runtimeName()), ...$options, $temporary, $username
+            ], 10, false, $password === null ? '' : $password . "\n" . $password . "\n");
+            $names = $this->accountNames($temporary);
+            if (in_array($username, $names, true) !== ($password !== null)) {
+                throw new RuntimeException('The MQTT credentials could not be saved.');
+            }
+            $this->protectCredentials($temporary);
+            if (!@rename($temporary, $this->directory . '/credentials')) {
+                throw new RuntimeException('The MQTT credentials could not be saved.');
+            }
+        } finally {
+            if (is_file($temporary)) {
+                @unlink($temporary);
+            }
+        }
+    }
+
+    private static function validAccount(string $username): bool
+    {
+        return preg_match('/\A[A-Za-z0-9_.@][A-Za-z0-9_.@-]{0,63}\z/D', $username) === 1;
+    }
+
+    private function topicAcl(): array
+    {
+        if ($this->topicRules === null) {
+            return ['', ''];
+        }
+        $rules = json_decode($this->topicRules, true);
+        if (!is_array($rules) || !array_is_list($rules) || !$this->hasCredentials()) {
+            throw new RuntimeException('Topic permissions require saved MQTT accounts and valid rules.');
+        }
+        $users = [];
+        foreach ($rules as $rule) {
+            $user = $rule['User'] ?? null;
+            $topic = $rule['Topic'] ?? null;
+            $access = $rule['Access'] ?? null;
+            if (!is_string($user) || !self::validAccount($user) || !is_string($topic) || !Packet::isTopic($topic, true)
+                || trim($topic) !== $topic || preg_match('/[\x00-\x1f\x7f]/', $topic) === 1
+                || !in_array($access, ['read', 'write', 'readwrite', 'deny'], true)) {
+                throw new RuntimeException('Topic permissions require saved MQTT accounts and valid rules.');
+            }
+            $users[$user][] = "topic $access $topic\n";
+        }
+        $contents = "# MQTT topic permissions\n";
+        foreach ($users as $user => $entries) {
+            $contents .= "user $user\n" . implode('', $entries);
+        }
+        return ['acl-' . hash('sha256', $contents) . '.conf', $contents];
+    }
+
+    private function saveTopicAcl(): void
+    {
+        [$name, $contents] = $this->topicAcl();
+        if ($name !== '' && @hash_file('sha256', $this->directory . '/' . $name) !== hash('sha256', $contents)) {
+            $this->writeFile($this->directory . '/' . $name, $contents);
+        }
+    }
+
+    private function adoptionProfile(): array
+    {
+        $path = $this->directory . '/' . self::ADOPTED_PROFILE;
+        if (!is_file($path)) {
+            return [];
+        }
+        $profile = json_decode((string) @file_get_contents($path), true);
+        if (!is_array($profile) || !is_array($profile['listeners'] ?? null) || !is_array($profile['bridges'] ?? null)) {
+            throw new RuntimeException('The imported broker profile could not be read.');
+        }
+        return $profile;
     }
 
     private function stageRuntime(string $work): string
@@ -842,20 +1049,31 @@ abstract class Broker
 
     private function configurationListener(?string $configuration): ?array
     {
-        if ($configuration === null || preg_match('/^listener (\d+) (127\.0\.0\.1|0\.0\.0\.0)\r?$/m', $configuration, $match) !== 1) {
-            return null;
+        return $this->configurationListeners($configuration)[0] ?? null;
+    }
+
+    private function configurationListeners(?string $configuration): array
+    {
+        $blocks = preg_split('/(?=^listener |^connection )/m', $configuration ?? '');
+        $listeners = [];
+        foreach ($blocks as $block) {
+            if (preg_match('/\Alistener (\d+) (127\.0\.0\.1|0\.0\.0\.0)(?:\r?\n|\z)/', $block, $match) === 1) {
+                $listeners[] = ['port' => (int) $match[1], 'address' => $match[2], 'certificate' => TlsConfiguration::listenerCertificate($block)];
+            }
         }
-        return ['port' => (int) $match[1], 'address' => $match[2], 'certificate' => TlsConfiguration::listenerCertificate($configuration)];
+        return $listeners;
     }
 
     private function launchConfigured(string $configuration, int $port): void
     {
-        $listener = $this->configurationListener($configuration);
         if (TlsConfiguration::namesInConfiguration($configuration) !== []) {
             $this->prepareDirectory();
         }
         $this->launch($port);
-        if (($listener['certificate'] ?? null) !== null) {
+        foreach ($this->configurationListeners($configuration) as $index => $listener) {
+            if ($index === 0 && $listener['certificate'] === null) {
+                continue;
+            }
             [$socket, $failure] = $this->openListener($listener);
             if ($socket === null) {
                 throw new RuntimeException($failure);

@@ -98,16 +98,35 @@ final class Packet
         return $packet;
     }
 
-    public static function connect(string $id, string $user, #[\SensitiveParameter] string $password, int $keepAlive, int $expiry = 0, bool $resume = false): string
-    {
+    public static function connect(
+        string $id,
+        string $user,
+        #[\SensitiveParameter]
+        string $password,
+        int $keepAlive,
+        int $expiry = 0,
+        bool $resume = false,
+        #[\SensitiveParameter]
+        ?array $will = null
+    ): string {
         $flags = ($resume ? 0 : 0x02) | ($user !== '' ? 0x80 : 0) | ($password !== '' ? 0x40 : 0);
         $properties = ['MaximumPacketSize' => self::LIMIT, 'ReceiveMaximum' => self::RECEIVE_MAXIMUM];
         if ($expiry > 0) {
             $properties['SessionExpiryInterval'] = $expiry;
         }
+        $willPayload = '';
+        if ($will !== null) {
+            if (!self::isTopic($will['topic'], false) || !in_array($will['qos'], [0, 1, 2], true)
+                || strlen($will['payload']) > 65535 || $will['delay'] < 0 || $will['delay'] > 2147483647) {
+                throw new RuntimeException('Check the Last Will topic, message, QoS and delay.');
+            }
+            $flags |= 4 | ($will['qos'] << 3) | ($will['retain'] ? 32 : 0);
+            $willPayload = self::properties($will['delay'] === 0 ? [] : ['WillDelayInterval' => $will['delay']], ['WillDelayInterval'])
+                . self::field($will['topic'], true) . self::field($will['payload'], false);
+        }
         return self::frame(0x10, "\x00\x04MQTT\x05" . chr($flags) . pack('n', $keepAlive)
             . self::properties($properties, ['MaximumPacketSize', 'ReceiveMaximum', 'SessionExpiryInterval'])
-            . self::field($id, true) . ($user === '' ? '' : self::field($user, true))
+            . self::field($id, true) . $willPayload . ($user === '' ? '' : self::field($user, true))
             . ($password === '' ? '' : self::field($password, false)));
     }
 
