@@ -245,6 +245,42 @@ function checkMqtt5InboundValidation(): void
     );
 }
 
+function checkMqtt5TopicAliases(): void
+{
+    $state = [
+        'phase'  => 'connecting', 'identifier' => 0, 'keepAlive' => 30, 'receiveTopicAliasMaximum' => 2,
+        'limits' => [], 'subscribe' => [], 'incoming' => [], 'outgoing' => []
+    ];
+    $session = new Session($state);
+    $session->receive(0x20, new Packet("\0\0\x03\x22\0\x01"));
+    [, $first, $plain] = $session->publish('send/alpha', '1', 0, false, []);
+    [, $second] = $session->publish('send/alpha', '2', 0, false, []);
+    [, $without] = $session->publish('send/beta', '3', 0, false, []);
+    check($first === Packet::frame(0x30, Packet::field('send/alpha', true) . "\x03\x23\0\x01" . '1'), 'The first publication must register the alias with its full topic.');
+    check($second === Packet::frame(0x30, "\0\0\x03\x23\0\x01" . '2'), 'The second publication must use the established alias and an empty topic.');
+    check($plain === Packet::frame(0x30, Packet::field('send/alpha', true) . "\0" . '1')
+        && $without === Packet::frame(0x30, Packet::field('send/beta', true) . "\0" . '3'), 'The ordinary publication must be available when aliases cannot be used.');
+    $limit = strlen($plain);
+    $fallback = new Session($state);
+    $fallback->receive(0x20, new Packet("\0\0\x08\x22\0\x01\x27" . pack('N', $limit)));
+    check($fallback->publish('send/alpha', '1', 0, false, [])[1] === $plain && $fallback->outgoingAliases === [], 'Alias registration must fall back when its property would exceed Maximum Packet Size.');
+
+    $registered = $session->receive(0x30, new Packet(Packet::field('receive/alpha', true) . "\x03\x23\0\x01" . 'a'));
+    $resolved = $session->receive(0x30, new Packet("\0\0\x03\x23\0\x01" . 'b'));
+    check($registered['message']['Topic'] === 'receive/alpha' && $resolved['message']['Topic'] === 'receive/alpha'
+        && $resolved['message']['Payload'] === 'b' && $session->outgoingAliases[1] === 'send/alpha', 'Alias tables must be independent and preserve the original payload.');
+    $session->receive(0x30, new Packet(Packet::field('receive/beta', true) . "\x03\x23\0\x02"));
+    check($session->receive(0x30, new Packet("\0\0\x03\x23\0\x02"))['message']['Topic'] === 'receive/beta', 'The receiver must accept its announced maximum alias.');
+    foreach ([0, 3] as $alias) {
+        try {
+            $session->receive(0x30, new Packet("\0\0\x03\x23" . pack('n', $alias)));
+            check(false, 'An out-of-range incoming alias must fail.');
+        } catch (ProtocolError $error) {
+            check($error->getCode() === 0x94, 'An out-of-range alias must report Topic Alias invalid.');
+        }
+    }
+}
+
 function checkMqtt5PacketLimits(): void
 {
     $connect = static function (int $limit): Session
@@ -616,7 +652,8 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $connect->readField(true);
     check($connect->byte() === 5 && ($connect->byte() & 4) !== 0, 'CONNECT must announce MQTT 5 and a Will.');
     $connect->short();
-    $connect->readProperties(['MaximumPacketSize', 'ReceiveMaximum']);
+    $connectProperties = $connect->readProperties(['MaximumPacketSize', 'ReceiveMaximum', 'TopicAliasMaximum']);
+    check($connectProperties['TopicAliasMaximum'] === Packet::TOPIC_ALIAS_LIMIT, 'CONNECT must announce the receiver alias limit.');
     $connect->readField(true);
     $will = $connect->readProperties(['WillDelayInterval', ...Packet::PUBLISH_PROPERTIES]);
     $expiry = $will['MessageExpiryInterval'];
@@ -659,6 +696,53 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     } catch (RuntimeException $error) {
         check($error->getCode() === 0xa1, 'The script API must report that the broker does not support identifiers.');
     }
+
+    IPS_SetProperty($instance, 'Subscriptions', '[]');
+    IPS_SetProperty($instance, 'SessionExpiryInterval', 60);
+    IPS_SetProperty($instance, 'WillEnabled', false);
+    IPS_SetProperty($instance, 'ReceiveTopicAliasMaximum', 2);
+    $client->ApplyChanges();
+    $transport('Open', token: 'alias-first');
+    $limits = "\x20\x06\0\0\x03\x22\0\x01";
+    $transport('Frame', $limits, 'alias-first');
+    $client->Publish('send/original', 'register', 0, false, '{}');
+    $pending = $client->PublishTracked('send/original', 'replay', 1, false, '{}');
+    $publishedWire = hex2bin(end($client->outbound)['Buffer']);
+    [, $message] = Session::readPublication(...Packet::takeFrame($publishedWire));
+    check($message['Topic'] === '' && $message['Properties']['TopicAlias'] === 1, 'A pending QoS 1 publication must use the active outgoing alias.');
+
+    $inbound = static fn (int $header, string $topic, string $identifier, string $payload): string => Packet::frame($header, Packet::field($topic, true) . $identifier . "\x03\x23\0\x01" . $payload);
+    $transport('Frame', $inbound(0x30, 'receive/original', '', 'register'), 'alias-first');
+    $qos2 = $transport('Frame', $inbound(0x34, '', "\0\x2a", 'pending'), 'alias-first');
+    check($qos2 === ['Buffer' => '5002002a'], 'An alias-only QoS 2 publication must be cached before PUBREC.');
+    $transport('Frame', $inbound(0x30, 'receive/changed', '', 'rebind'), 'alias-first');
+    $transport('Close', token: 'alias-first');
+    $transport('Open', token: 'alias-resumed');
+    $resumed = hex2bin($transport('Frame', "\x20\x03\x01\0\0", 'alias-resumed')['Buffer']);
+    check(
+        $resumed === Packet::frame(0x3a, Packet::field('send/original', true) . "\0\x01\0replay"),
+        'The retry must use the original full topic and packet identifier without the previous alias.'
+    );
+    $transport('Frame', "\x40\x02\0\x01", 'alias-resumed');
+    check($client->GetPublishStatus($pending)['Status'] === 'confirmed', 'The replay must preserve the tracked publication.');
+    $transport('Frame', "\x62\x02\0\x2a", 'alias-resumed');
+    $oldPublication = json_decode(GetValue($lastMessage), true);
+    check($oldPublication['Topic'] === 'receive/original' && $oldPublication['Payload'] === 'pending', 'An alias-only QoS 2 publication must keep its original topic after rebinding and resumption.');
+    check(
+        $transport('Frame', $inbound(0x30, '', '', 'unknown'), 'alias-resumed') === ['Close' => true, 'DisconnectPacket' => 'e00182'],
+        'A new connection must reject an alias-only packet with no assignment.'
+    );
+
+    IPS_SetProperty($instance, 'SessionExpiryInterval', 0);
+    $client->ApplyChanges();
+    $transport('Open', token: 'alias-ephemeral');
+    $transport('Frame', $limits, 'alias-ephemeral');
+    $transport('Frame', $inbound(0x30, 'receive/ephemeral', '', 'register'), 'alias-ephemeral');
+    $transport('Frame', $inbound(0x34, '', "\0\x2a", 'pending'), 'alias-ephemeral');
+    $transport('Frame', $inbound(0x30, 'receive/changed', '', 'rebind'), 'alias-ephemeral');
+    $transport('Frame', "\x62\x02\0\x2a", 'alias-ephemeral');
+    $message = json_decode(GetValue($lastMessage), true);
+    check($message['Topic'] === 'receive/ephemeral' && $message['Payload'] === 'pending', 'Alias-only QoS 2 must preserve the resolved topic even without session persistence.');
 }
 
 function checkMqtt5PersistentSession(string $modulePath, string $libraryId): void

@@ -56,6 +56,8 @@ Schritt 4 ist geprüft. Die beiden dabei gefundenen Fehler im Empfangsfenster si
 
 Schritt 5 ist umgesetzt. Die Windows-VM mit Symcon 9.0 zeigte die neuen Konsolenfelder an. Eine TCP-Gegenstelle bestätigte die Abo-Kennungen, alle drei Retain-Handling-Werte, Retain As Published, die erweiterte Skriptfunktion und sämtliche Will-Eigenschaften im CONNECT. Mit Mosquitto unter Symcon 9.0 unterdrückte Retain Handling 2 eine gespeicherte Nachricht. Retain Handling 1 stellte eine gespeicherte Nachricht bei einem neuen Filter zu. Eine neu veröffentlichte Retain-Nachricht erreichte Symcon mit unverändertem Retain-Flag und der richtigen Abo-Kennung. Die Windows-Gesamtsuite mit Mosquitto 2.1.4 bestätigte die Zustellung der zusätzlichen Will-Eigenschaften nach dem TCP-Abbruch.
 
+Schritt 6 ist umgesetzt. Eine TCP-Gegenstelle bestätigte unter Symcon 9.0 das angekündigte Empfangslimit 2, das vom Broker vorgegebene Sendelimit 1 und die getrennten Zuordnungen. Nach einer Neuzuordnung und Sitzungsfortsetzung behielt ein zuvor empfangenes QoS‑2-Paket sein ursprüngliches Topic. Ein ausstehendes QoS‑1-Paket wurde mit vollständigem Topic und derselben Paketkennung wiederholt. Eine nicht zugeordnete Alias-Nummer bei leerem Topic führte zu `0x82`. Eine Alias-Nummer oberhalb des Empfangslimits führte zu `0x94`. Die lokale Windows-Gesamtsuite mit Mosquitto 2.1.4 bestand.
+
 ## Entwicklung und Prüfung
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.

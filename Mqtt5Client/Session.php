@@ -20,7 +20,7 @@ final class Session
     private const SUBSCRIBE_REASONS = [0x00, 0x01, 0x02, 0x80, 0x83, 0x87, 0x8f, 0x91, 0x97, 0x9e, 0xa1, 0xa2];
     private const UNSUBSCRIBE_REASONS = [0x00, 0x11, 0x80, 0x83, 0x87, 0x8f, 0x91];
 
-    public function __construct(public array $state)
+    public function __construct(public array $state, public array $incomingAliases = [], public array $outgoingAliases = [])
     {
     }
 
@@ -113,7 +113,7 @@ final class Session
         return $identifier > 0 && ($limits['SubscriptionIdentifierAvailable'] ?? 1) === 0 ? 0xa1 : 0;
     }
 
-    public function publish(string $topic, string $payload, int $qos, bool $retain, array $properties): array
+    public function publish(string $topic, string $payload, int $qos, bool $retain, array $properties, int $transportLimit = Packet::LIMIT): array
     {
         if (!Packet::isTopic($topic, false) || $qos < 0 || $qos > 2) {
             throw new RuntimeException('Enter a valid publish topic and QoS.');
@@ -129,13 +129,17 @@ final class Session
             throw new RuntimeException('Too many MQTT messages are awaiting confirmation.');
         }
         $id = $qos === 0 ? 0 : $this->nextIdentifier();
-        $body = Packet::field($topic, true) . ($id === 0 ? '' : pack('n', $id));
-        $body .= Packet::properties($properties, Packet::PUBLISH_PROPERTIES) . $payload;
-        $frame = $this->outgoing(0x30 | ($qos << 1) | (int) $retain, $body);
+        $header = 0x30 | ($qos << 1) | (int) $retain;
+        $identifier = $id === 0 ? '' : pack('n', $id);
+        $plain = Packet::frame($header, Packet::field($topic, true) . $identifier . Packet::properties($properties, Packet::PUBLISH_PROPERTIES) . $payload);
+        $frame = $this->aliasPublication($header, $topic, $identifier, $payload, $properties, $transportLimit) ?? $plain;
+        if (!$this->permitsPacketSize(strlen($frame))) {
+            throw new RuntimeException('The packet exceeds the MQTT broker size limit.');
+        }
         if ($id !== 0) {
             $this->state['outgoing'][$id] = ['expected' => $qos === 1 ? 'PUBACK' : 'PUBREC', 'since' => time()];
         }
-        return [$id, $frame];
+        return [$id, $frame, $plain];
     }
 
     public function unsubscribe(array $topics): string
@@ -179,11 +183,7 @@ final class Session
         $topic = $packet->readField(true);
         $id = $qos === 0 ? 0 : self::packetIdentifier($packet);
         $properties = $packet->readProperties([...Packet::PUBLISH_PROPERTIES, 'SubscriptionIdentifiers', 'TopicAlias']);
-        // CONNECT announces no Topic Alias Maximum.
-        if (isset($properties['TopicAlias'])) {
-            throw new ProtocolError('The broker sent an invalid MQTT topic alias.', 0x94);
-        }
-        if (!Packet::isTopic($topic, false)) {
+        if (($topic !== '' || !isset($properties['TopicAlias'])) && !Packet::isTopic($topic, false)) {
             throw new ProtocolError('The broker returned an invalid MQTT publication.');
         }
         $payload = $packet->rest();
@@ -201,6 +201,34 @@ final class Session
             'Duplicate'  => ($header & 8) !== 0,
             'Properties' => $properties
         ]];
+    }
+
+    private function aliasPublication(int $header, string $topic, string $identifier, string $payload, array $properties, int $transportLimit): ?string
+    {
+        $limit = min(Packet::TOPIC_ALIAS_LIMIT, $this->state['limits']['TopicAliasMaximum'] ?? 0);
+        if ($limit === 0 || strlen($topic) <= 3) {
+            return null;
+        }
+        $alias = array_search($topic, $this->outgoingAliases, true);
+        $known = $alias !== false;
+        if (!$known) {
+            if (count($this->outgoingAliases) >= $limit) {
+                return null;
+            }
+            $alias = count($this->outgoingAliases) + 1;
+        }
+        $body = Packet::field($known ? '' : $topic, true) . $identifier
+            . Packet::properties($properties + ['TopicAlias' => $alias], [...Packet::PUBLISH_PROPERTIES, 'TopicAlias']) . $payload;
+        try {
+            $packet = $this->outgoing($header, $body);
+        } catch (RuntimeException) {
+            return null;
+        }
+        if (strlen($packet) > $transportLimit) {
+            return null;
+        }
+        $this->outgoingAliases[$alias] = $topic;
+        return $packet;
     }
 
     private function connected(Packet $packet): array
@@ -228,12 +256,28 @@ final class Session
     private function incomingPublish(int $header, Packet $packet): array
     {
         [$id, $message] = self::readPublication($header, $packet);
+        $aliasOnly = $message['Topic'] === '';
+        $alias = $message['Properties']['TopicAlias'] ?? null;
+        if ($alias !== null) {
+            if ($alias === 0 || $alias > ($this->state['receiveTopicAliasMaximum'] ?? 0)) {
+                throw new ProtocolError('The broker sent an invalid MQTT topic alias.', 0x94);
+            }
+            if ($aliasOnly) {
+                $message['Topic'] = $this->incomingAliases[$alias] ?? throw new ProtocolError('The broker used an MQTT topic alias before assigning it.');
+            } else {
+                $this->incomingAliases[$alias] = $message['Topic'];
+            }
+        }
         $qos = $message['QoS'];
         if ($qos === 2) {
             $duplicate = isset($this->state['incoming'][$id]);
             $reply = $this->outgoing(0x50, pack('n', $id));
-            $this->state['incoming'][$id] = true;
-            return ['hold' => $id, 'duplicate' => $duplicate, 'reply' => $reply];
+            $this->state['incoming'][$id] ??= $aliasOnly ? 'resolved' : true;
+            $event = ['hold' => $id, 'duplicate' => $duplicate, 'reply' => $reply];
+            if (!$duplicate && $aliasOnly) {
+                $event['resolvedTopic'] = $message['Topic'];
+            }
+            return $event;
         }
         return ['message' => $message, 'reply' => $qos === 1 ? $this->outgoing(0x40, pack('n', $id)) : ''];
     }
@@ -242,13 +286,18 @@ final class Session
     {
         [$id, $reason] = $this->readAcknowledgement($packet, self::RELEASE_REASONS);
         $pending = isset($this->state['incoming'][$id]);
+        $resolved = ($this->state['incoming'][$id] ?? null) === 'resolved';
         $reply = $this->outgoing(0x70, pack('n', $id) . ($pending ? '' : "\x92"));
         unset($this->state['incoming'][$id]);
-        return [
+        $event = [
             'release' => $id,
             'deliver' => $pending && $reason < 0x80,
             'reply'   => $reply
         ];
+        if ($resolved) {
+            $event['resolvedTopicCached'] = true;
+        }
+        return $event;
     }
 
     private function acknowledge(Packet $packet, string $type): array

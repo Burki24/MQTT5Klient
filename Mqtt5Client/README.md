@@ -36,6 +36,14 @@ Der Klient hält den Sitzungszustand im Arbeitsspeicher von Symcon und offene MQ
 
 Der Klient kündigt für jede TCP/TLS-Verbindung ein gemeinsames Empfangsfenster für acht offene QoS‑1- und QoS‑2-Veröffentlichungen an. Gesendete Abschlussbestätigungen geben Plätze frei. Bei einer Sitzungsfortsetzung startet das Fenster der neuen Verbindung leer. Offene QoS‑2-Vorgänge der bisherigen Sitzung können weiterhin abgeschlossen werden.
 
+### Topic Aliases
+
+Unter **Topic-Aliases für den Empfang** stellst du das in CONNECT angekündigte Limit ein. Die Voreinstellung erlaubt acht Zuordnungen. Mit `0` schaltest du den Empfang von Aliases aus. Symcon erhält bei jeder Nachricht den aufgelösten Topic-Namen.
+
+Beim Senden verwendet der Klient automatisch bis zu acht Aliases innerhalb des vom Broker mitgeteilten Limits. Die erste Nachricht einer Zuordnung enthält den Topic-Namen und die Alias-Nummer. Folgende Nachrichten können allein die Nummer verwenden. Bei einem Broker-Limit von `0`, ohne mitgeteiltes Limit oder bei belegten Zuordnungen sendet der Klient für weitere Topics den vollständigen Namen.
+
+Die Zuordnungen beginnen je Verbindung leer. Offene QoS‑1- und QoS‑2-Veröffentlichungen wiederholt der Klient gegebenenfalls mit vollständigem Topic-Namen. Dabei gelten die Paketgrenzen der neuen Verbindung. Bei eingehendem QoS 2 bleibt das beim Empfang aufgelöste Topic bis zur Zustellung gespeichert. [MQTT‑5-Spezifikation](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
+
 ### Offline-Nachricht bei einem Verbindungsabbruch
 
 Aktiviere unter **Last Will** die Offline-Nachricht. Lege ihr Topic, den Inhalt, QoS und Retain fest. **Will Delay in Sekunden** gibt dem Klienten Zeit, dieselbe Sitzung wieder aufzunehmen. Endet die Sitzung früher, kann Mosquitto die Nachricht schon beim Sitzungsende veröffentlichen. Mit einer wirksamen Sitzungsdauer von `0` kann die Nachricht deshalb sofort erscheinen.

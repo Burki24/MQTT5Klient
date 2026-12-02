@@ -4,6 +4,7 @@
 
 - **MQTT 5 Client** unterstützt pro Abonnement Abo-Kennungen, Retain As Published und die Auswahl, wann der Broker gespeicherte Nachrichten zustellt. Die Optionen stehen in der Konsole und über `MOSQ5_SubscribeWithOptions` zur Verfügung.
 - **MQTT 5 Client** ergänzt den Last Will um Datenformat, Nachrichtenablauf, Inhaltstyp, Antwort-Topic, Korrelationsdaten und Benutzereigenschaften.
+- **MQTT 5 Client** unterstützt Topic Aliases in Empfangs- und Senderichtung. Symcon erhält weiterhin den vollständigen Topic-Namen. Jede neue Verbindung handelt ihre Grenzen und Zuordnungen neu aus.
 
 ## Fixes
 

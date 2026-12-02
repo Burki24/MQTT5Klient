@@ -12,6 +12,7 @@ final class Packet
 {
     public const LIMIT = 1048576;
     public const RECEIVE_MAXIMUM = 8;
+    public const TOPIC_ALIAS_LIMIT = 8;
     public const NORMAL_DISCONNECT = "\xe0\x00";
     public const VARIABLE_BYTE_MAX = 268435455;
     public const UNSIGNED_LONG_MAX = 4294967295;
@@ -112,12 +113,19 @@ final class Packet
         int $expiry = 0,
         bool $resume = false,
         #[\SensitiveParameter]
-        ?array $will = null
+        ?array $will = null,
+        int $topicAliasMaximum = 0
     ): string {
+        if ($topicAliasMaximum < 0 || $topicAliasMaximum > self::TOPIC_ALIAS_LIMIT) {
+            throw new RuntimeException('Enter an incoming MQTT topic alias limit between 0 and 8.');
+        }
         $flags = ($resume ? 0 : 0x02) | ($user !== '' ? 0x80 : 0) | ($password !== '' ? 0x40 : 0);
         $properties = ['MaximumPacketSize' => self::LIMIT, 'ReceiveMaximum' => self::RECEIVE_MAXIMUM];
         if ($expiry > 0) {
             $properties['SessionExpiryInterval'] = $expiry;
+        }
+        if ($topicAliasMaximum > 0) {
+            $properties['TopicAliasMaximum'] = $topicAliasMaximum;
         }
         $willPayload = '';
         if ($will !== null) {
@@ -135,7 +143,7 @@ final class Packet
                 . self::field($will['topic'], true) . self::field($will['payload'], false);
         }
         return self::frame(0x10, "\x00\x04MQTT\x05" . chr($flags) . pack('n', $keepAlive)
-            . self::properties($properties, ['MaximumPacketSize', 'ReceiveMaximum', 'SessionExpiryInterval'])
+            . self::properties($properties, ['MaximumPacketSize', 'ReceiveMaximum', 'SessionExpiryInterval', 'TopicAliasMaximum'])
             . self::field($id, true) . $willPayload . ($user === '' ? '' : self::field($user, true))
             . ($password === '' ? '' : self::field($password, false)));
     }

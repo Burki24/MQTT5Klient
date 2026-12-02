@@ -262,6 +262,7 @@ class MQTT5Client extends IPSModuleStrict
         $this->RegisterPropertyString('KeyPassword', '');
         $this->RegisterPropertyString('ClientID', '');
         $this->RegisterPropertyInteger('SessionExpiryInterval', 0);
+        $this->RegisterPropertyInteger('ReceiveTopicAliasMaximum', Packet::TOPIC_ALIAS_LIMIT);
         $this->RegisterPropertyBoolean('WillEnabled', false);
         $this->RegisterPropertyString('WillTopic', '');
         $this->RegisterPropertyString('WillPayload', '');
@@ -358,16 +359,16 @@ class MQTT5Client extends IPSModuleStrict
             if (!is_array($properties)) {
                 throw new RuntimeException('Enter the MQTT properties as a JSON object.');
             }
-            [$id, $packet] = $session->publish($topic, $payload, $qos, $retain, $properties);
+            [$id, $packet, $plain] = $session->publish($topic, $payload, $qos, $retain, $properties, DataFlow::SEND_LIMIT);
             if ($confirmation !== null) {
                 $session->state['outgoing'][$id]['confirmation'] = $confirmation;
             }
             if ($id !== 0 && $session->state['expiry'] > 0) {
-                if (strlen($packet) > DataFlow::SEND_LIMIT) {
+                if (strlen($plain) > DataFlow::SEND_LIMIT) {
                     throw new RuntimeException('The MQTT transport did not accept the packet.');
                 }
                 $stored = 'Sent' . $id;
-                $this->frames()->store($stored, $packet);
+                $this->frames()->store($stored, $plain);
             }
             $result = $this->SendDataToParent(json_encode([
                 'DataID' => DataFlow::TX, 'Token' => $session->state['token'], 'Buffer' => bin2hex($packet)
@@ -610,26 +611,38 @@ class MQTT5Client extends IPSModuleStrict
         $message = $event['message'] ?? null;
         $response = [];
         $persistent = $session->state['cacheIncoming'] ?? $session->state['expiry'] > 0;
-        if (isset($event['hold'])) {
-            if ($persistent) {
-                if (!$event['duplicate']) {
-                    $this->frames()->store('Received' . $event['hold'], $bytes);
-                }
+        if (isset($event['hold']) && !$event['duplicate']) {
+            if (isset($event['resolvedTopic'])) {
+                $frames = $this->frames();
+                $frames->prepare();
+                $frames->store('Resolved' . $event['hold'], Packet::field($event['resolvedTopic'], true) . $bytes);
+            } elseif ($persistent) {
+                $this->frames()->store('Received' . $event['hold'], $bytes);
             } else {
                 $response['Hold'] = $event['hold'];
             }
         }
         if (isset($event['release'])) {
-            if ($persistent) {
-                $key = 'Received' . $event['release'];
+            $resolved = $event['resolvedTopicCached'] ?? false;
+            if ($persistent || $resolved) {
+                $key = ($resolved ? 'Resolved' : 'Received') . $event['release'];
                 if ($event['deliver']) {
-                    $stored = $this->frames()->read($key);
+                    $stored = $this->frames()->read($key, $resolved ? Packet::LIMIT + 65537 : Packet::LIMIT);
+                    $topic = null;
+                    if ($resolved && $stored !== '') {
+                        $cached = new Packet($stored);
+                        $topic = $cached->readField(true);
+                        $stored = $cached->rest();
+                    }
                     $publication = Packet::takeFrame($stored);
                     if ($publication === null) {
                         $this->reset('reset');
                         throw new RuntimeException('The buffered MQTT publication is unavailable.');
                     }
                     [, $message] = Session::readPublication(...$publication);
+                    if ($topic !== null) {
+                        $message['Topic'] = $topic;
+                    }
                 }
                 $this->frames()->forget($key);
             } else {
@@ -658,6 +671,9 @@ class MQTT5Client extends IPSModuleStrict
         $session->state['socket'] = $socket;
         $session->state['ping'] = 0;
         $session->state['keepAlive'] = self::KEEP_ALIVE;
+        $session->state['receiveTopicAliasMaximum'] = $this->ReadPropertyInteger('ReceiveTopicAliasMaximum');
+        $session->incomingAliases = [];
+        $session->outgoingAliases = [];
         $packet = $this->connectPacket($resume);
         $this->saveSession($session, $packet);
         return $packet;
@@ -918,7 +934,16 @@ class MQTT5Client extends IPSModuleStrict
             'delay'      => $this->ReadPropertyInteger('WillDelay'),
             'properties' => $this->willProperties()
         ] : null;
-        return Packet::connect($id, $this->ReadPropertyString('Username'), $this->ReadPropertyString('Password'), self::KEEP_ALIVE, $expiry, $resume, $will);
+        return Packet::connect(
+            $id,
+            $this->ReadPropertyString('Username'),
+            $this->ReadPropertyString('Password'),
+            self::KEEP_ALIVE,
+            $expiry,
+            $resume,
+            $will,
+            $this->ReadPropertyInteger('ReceiveTopicAliasMaximum')
+        );
     }
 
     private function willProperties(): array
@@ -986,6 +1011,13 @@ class MQTT5Client extends IPSModuleStrict
             $session->state['lastSent'] = time();
         }
         $this->SetBuffer('Session', json_encode($session->state, JSON_THROW_ON_ERROR));
+        // Separate connection buffers keep even maximum-length topics within the Symcon buffer size.
+        foreach (['IncomingTopicAliases' => $session->incomingAliases, 'OutgoingTopicAliases' => $session->outgoingAliases] as $name => $aliases) {
+            $encoded = $aliases === [] ? '' : json_encode(array_map('base64_encode', $aliases), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            if ($encoded !== $this->GetBuffer($name)) {
+                $this->SetBuffer($name, $encoded);
+            }
+        }
     }
 
     private function packetType(int $header): string
@@ -1002,7 +1034,12 @@ class MQTT5Client extends IPSModuleStrict
         return new Session(json_decode($this->GetBuffer('Session'), true) ?? [
             'phase'      => 'offline', 'lastSent' => 0, 'ping' => 0, 'keepAlive' => self::KEEP_ALIVE,
             'identifier' => 0, 'limits' => [], 'subscribe' => [], 'incoming' => [], 'outgoing' => [], 'token' => ''
-        ]);
+        ], $this->readAliases('IncomingTopicAliases'), $this->readAliases('OutgoingTopicAliases'));
+    }
+
+    private function readAliases(string $buffer): array
+    {
+        return array_map('base64_decode', json_decode($this->GetBuffer($buffer), true) ?? []);
     }
 
     private function sessionExpired(Session $session): bool
@@ -1022,6 +1059,8 @@ class MQTT5Client extends IPSModuleStrict
         }
         $session->state['phase'] = $phase;
         $session->state['token'] = '';
+        $session->incomingAliases = [];
+        $session->outgoingAliases = [];
         $this->saveSession($session, '');
     }
 
@@ -1035,8 +1074,8 @@ class MQTT5Client extends IPSModuleStrict
                 $aborted[$publication['confirmation']] = ['PacketId' => $id];
             }
         }
-        foreach (array_keys($session->state['incoming']) as $id) {
-            $frames->forget('Received' . $id);
+        foreach ($session->state['incoming'] as $id => $state) {
+            $frames->forget(($state === 'resolved' ? 'Resolved' : 'Received') . $id);
         }
         if ($aborted !== []) {
             $this->storePublishResults('AbortedPublications', $aborted);
@@ -1053,6 +1092,8 @@ class MQTT5Client extends IPSModuleStrict
         $this->SetBuffer('Session', '');
         $session = $this->session();
         $session->state['phase'] = $phase;
+        $session->incomingAliases = [];
+        $session->outgoingAliases = [];
         $this->saveSession($session, '');
     }
 

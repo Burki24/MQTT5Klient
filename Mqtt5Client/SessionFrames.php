@@ -32,10 +32,10 @@ final class SessionFrames
         }
     }
 
-    public function read(string $key): string
+    public function read(string $key, int $limit = Packet::LIMIT): string
     {
-        $frame = @file_get_contents($this->directory . '/' . $key, false, null, 0, Packet::LIMIT + 1);
-        return $frame === false || strlen($frame) > Packet::LIMIT ? '' : $frame;
+        $frame = @file_get_contents($this->directory . '/' . $key, false, null, 0, $limit + 1);
+        return $frame === false || strlen($frame) > $limit ? '' : $frame;
     }
 
     public function forget(string $key): void
@@ -52,7 +52,7 @@ final class SessionFrames
             return;
         }
         foreach (@scandir($this->directory) ?: [] as $name) {
-            if (preg_match('/^(Sent|Received)[1-9][0-9]{0,4}$/D', $name)) {
+            if (preg_match('/^(Sent|Received|Resolved)[1-9][0-9]{0,4}$/D', $name)) {
                 $this->forget($name);
             }
         }
