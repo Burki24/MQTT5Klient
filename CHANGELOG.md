@@ -1,4 +1,4 @@
-# Unveröffentlicht
+# 02.12.2026 - Version 0.28 (Beta)
 
 ## Neu
 
