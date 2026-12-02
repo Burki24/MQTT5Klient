@@ -128,6 +128,59 @@ function checkMqtt5Protocol(): void
     }
 }
 
+function checkMqtt5PacketLimits(): void
+{
+    $connect = static function (int $limit): Session
+    {
+        $session = new Session([
+            'phase'    => 'connecting', 'identifier' => 0, 'keepAlive' => 30,
+            'incoming' => [], 'outgoing' => [], 'subscribe' => [], 'unsubscribe' => []
+        ]);
+        $session->receive(0x20, new Packet("\0\0\x05\x27" . pack('N', $limit)));
+        return $session;
+    };
+    $reject = static function (callable $send, string $type): void
+    {
+        try {
+            $send();
+        } catch (RuntimeException $error) {
+            check($error->getMessage() === 'The packet exceeds the MQTT broker size limit.', "$type reported the wrong error.");
+            return;
+        }
+        throw new RuntimeException("$type exceeded the broker packet limit.");
+    };
+    $id = "\0\x01";
+    $reject(static fn () => $connect(4)->receive(0x62, new Packet($id)), 'PUBCOMP with reason code');
+    check($connect(5)->receive(0x62, new Packet($id))['reply'] === "\x70\x03" . $id . "\x92", 'PUBCOMP must keep its reason code when it fits.');
+    check($connect(-1)->receive(0x62, new Packet($id))['reply'] === "\x70\x03" . $id . "\x92", 'The largest unsigned broker limit must allow a short packet.');
+    foreach ([0x32 => 0x40, 0x34 => 0x50] as $publish => $ack) {
+        $incoming = static fn (): Packet => new Packet("\0\x01t" . $id . "\0");
+        $reject(static fn () => $connect(3)->receive($publish, $incoming()), 'PUBLISH acknowledgement');
+        check($connect(4)->receive($publish, $incoming())['reply'] === chr($ack) . "\x02" . $id, 'A four-byte acknowledgement must fit exactly.');
+    }
+    $pending = $connect(4);
+    $pending->receive(0x34, new Packet("\0\x01t" . $id . "\0"));
+    check($pending->receive(0x62, new Packet($id))['reply'] === "\x70\x02" . $id, 'PUBCOMP without a reason code must fit in four bytes.');
+    foreach ([3, 4] as $limit) {
+        $session = $connect($limit);
+        $session->state['outgoing'][1] = ['expected' => 'PUBREC'];
+        $reply = static fn (): string => $session->receive(0x50, new Packet($id))['reply'];
+        if ($limit === 3) {
+            $reject($reply, 'PUBREL');
+        } else {
+            check($reply() === "\x62\x02" . $id, 'PUBREL must fit exactly.');
+        }
+    }
+    foreach ([
+        'PUBLISH'     => [6, static fn (Session $session): string => $session->publish('t', '', 0, false, [])[1]],
+        'SUBSCRIBE'   => [9, static fn (Session $session): string => $session->subscribe([['Topic' => 't', 'QoS' => 0]])],
+        'UNSUBSCRIBE' => [8, static fn (Session $session): string => $session->unsubscribe(['t'])]
+    ] as $type => [$size, $send]) {
+        check(strlen($send($connect($size))) === $size, "$type must fit exactly.");
+        $reject(static fn () => $send($connect($size - 1)), $type);
+    }
+}
+
 function checkMqtt5Debug(string $modulePath, string $libraryId): void
 {
     $module = json_decode(file_get_contents($modulePath . '/module.json'), true, flags: JSON_THROW_ON_ERROR);
@@ -356,6 +409,30 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
         $setBuffer->invoke($client, $buffer, json_encode($entries, JSON_THROW_ON_ERROR));
         check($client->GetPublishConfirmation($reference) === [] && $client->GetPublishStatus($reference) === ['Status' => 'expired'], 'A retained reference with an expired result must report expired.');
     }
+
+    IPS_SetProperty($instance, 'Subscriptions', '[]');
+    $client->ApplyChanges();
+    foreach ([1 => false, 2 => true] as $limit => $fits) {
+        $token = 'size-' . $limit;
+        $connack = "\x20\x08\0\0\x05\x27" . pack('N', $limit);
+        $transport('Open', token: $token);
+        $transport('Frame', $connack, $token);
+        check($transport('Disconnect', token: $token) === ['Graceful' => $fits], 'Socket shutdown must check the broker limit before sending MQTT DISCONNECT.');
+        $client->ApplyChanges();
+        check($transport('Disconnect', token: $token) === ['Graceful' => $fits]
+            && $transport('Tick', token: $token) === ['Close' => true, 'Graceful' => $fits], 'Applying settings must retain the outgoing size decision for the old connection.');
+
+        $transport('Open', token: $token);
+        $transport('Frame', $connack, $token);
+        $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+        $state['lastSent'] = time() - $state['keepAlive'];
+        $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+        $response = $transport('Tick', token: $token);
+        check(
+            $fits ? ($response['Buffer'] ?? '') === 'c000' : ($response['Close'] ?? false) && !isset($response['Buffer']),
+            'The keepalive must send PINGREQ only if both bytes fit.'
+        );
+    }
 }
 
 function checkMqtt5PersistentSession(string $modulePath, string $libraryId): void
@@ -459,6 +536,33 @@ function checkMqtt5PersistentSession(string $modulePath, string $libraryId): voi
     $transport('Open', 'ninth', '', 10002);
     $restored = $transport('Frame', 'ninth', "\x20\x03\x00\x00\x00", 10002);
     check(!str_contains($restored, 'runtime/#') && str_contains($restored, 'fixture/#'), 'Applying the configuration must restore configured subscriptions as the sole source.');
+    $transport('Frame', 'ninth', "\x90\x04\x00\x01\x00\x02", 10002);
+    $releaseIds = [];
+    for ($index = 0; $index < 2; $index++) {
+        $id = $client->Publish('fixture/replay', 'pending release', 2, false, '{}');
+        $releaseIds[] = pack('n', $id);
+        $transport('Frame', 'ninth', Packet::frame(0x50, pack('n', $id)), 10002);
+    }
+    $transport('Close', 'ninth', '', 10002);
+    $transport('Open', 'tenth', '', 10002);
+    $smallLimit = "\x20\x08\x01\0\x05\x27\0\0\0\x04";
+    check(
+        $transport('Frame', 'tenth', $smallLimit, 10002) === "\x62\x02" . implode("\x62\x02", $releaseIds),
+        'The Maximum Packet Size must be applied per MQTT packet, not to the total replay buffer.'
+    );
+    $transport('Close', 'tenth', '', 10002);
+    $transport('Open', 'eleventh', '', 10002);
+    $transport('Frame', 'eleventh', "\x20\x03\x00\x00\x00", 10002);
+    $transport('Frame', 'eleventh', "\x90\x04\x00\x01\x00\x02", 10002);
+    $tooLarge = $client->PublishTracked('fixture/replay', 'pending', 1, false, '{}');
+    $transport('Close', 'eleventh', '', 10002);
+    $connect = $transport('Open', 'twelfth', '', 10002);
+    check(strlen($connect) > 4, 'CONNECT must use the protocol defaults before receiving the new broker limit.');
+    check(
+        $transport('Frame', 'twelfth', $smallLimit, 10002) === '',
+        'A resumed publication exceeding the new limit must stay off the wire.'
+    );
+    check($client->GetPublishStatus($tooLarge)['Status'] === 'aborted', 'A publication that cannot resume must report its abort.');
     $client->Destroy();
 }
 

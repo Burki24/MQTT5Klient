@@ -85,6 +85,8 @@ Der Klient hält bis zu 512 Broker-Bestätigungen und 512 Abbrüche im Instanzpu
 
 Der Empfang unterstützt MQTT-Pakete bis 1 MiB. Der I/O-Sendepuffer nimmt insgesamt bis zu 240 KiB MQTT-Paketdaten auf. Die MQTT-Zugangsdaten sind Bestandteil der Instanzeinstellungen und damit der Datensicherung.
 
+Das vom Broker in CONNACK angekündigte Paketlimit gilt pro ausgehendem MQTT-Paket und wird bei jeder Verbindung neu ausgehandelt. Überschreitet ein Sendeauftrag oder eine Änderung der Abonnements das Limit, meldet der Klient den Fehler. Passt ein erforderliches Steuerpaket oder ein Paket aus der bisherigen Sitzung nicht in das Limit, schließt der Klient die Verbindung. Passt bei einem geplanten Verbindungsende selbst das zwei Byte lange MQTT-DISCONNECT nicht, schließt der Socket die TCP- oder TLS-Verbindung direkt. Der Broker kann dann den Last Will veröffentlichen. [MQTT-5-Spezifikation](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
+
 ## Lizenz
 
 Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LICENSE).

@@ -17,7 +17,7 @@ Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspbe
 - Die Programmdaten liegen unter `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis. Der Ablagepfad grenzt auch die Prozessverwaltung auf diese Instanz ein.
 - Die Architekturentscheidungen beschreiben die lokale Installation für [Windows](docs/adr/0001-managed-windows-broker.md), [Raspberry Pi](docs/adr/0002-managed-raspberry-pi-broker.md) und [SymOS](docs/adr/0003-managed-symos-broker.md), die [Wartung der Broker-Laufzeit](docs/adr/0004-managed-broker-maintenance.md) sowie [MQTT‑5-Klient und Broker-Bridges](docs/adr/0005-mqtt5-client-and-broker-bridges.md).
 
-## Verbindlicher Entwicklungsfahrplan
+## Entwicklungsfahrplan bis Beta 0.39
 
 Die folgenden Schritte bauen auf der Beta 0.28 auf. Zielversion bleibt Symcon 9.0. QoS-Status und Sitzungsfortsetzung werden zuerst unter Windows geprüft.
 
@@ -31,6 +31,22 @@ Die folgenden Schritte bauen auf der Beta 0.28 auf. Zielversion bleibt Symcon 9.
 | 6 | Abonnements zur Laufzeit | Skriptfunktionen zum An- und Abmelden von Topics mit Broker-Bestätigung ergänzen. Verhalten der Abonnements bei Wiederverbindung festlegen und die Konfigurationsliste erhalten. |
 | 7 | Mehrere Broker-Konten und Topic-Rechte | Konten einzeln verwalten und Lese- und Schreibrechte pro Topic vergeben. Vorhandene Passwort-Hashes erhalten sowie Konten und Rechte im Vollbackup prüfen. |
 | 8 | Mehr lokale Broker-Konfigurationen übernehmen | Zuerst TLS, danach weitere Listener und vorhandene Bridges übernehmen. Umfang der Übernahme vorher anzeigen und bei einem fehlgeschlagenen Start den ursprünglichen Dienst wieder starten. |
+
+## Verbindlicher Fahrplan für MQTT‑5-Konformität
+
+Dieser Fahrplan ist die verbindliche Grundlage für die Weiterentwicklung des MQTT‑5-Klienten ab Beta 0.39. Zielversion ist Symcon 9.0. Zuerst werden die Pflichtanforderungen für den eigenen TCP/TLS-Transport umgesetzt und nachgewiesen. Die Zuordnung zu den Abschnitten der [OASIS-MQTT‑5-Spezifikation](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html) beginnt bei Schritt 1.
+
+| Reihenfolge | Arbeit | Abnahme |
+| --- | --- | --- |
+| 1 | Paketlimit für alle ausgehenden MQTT-Pakete durchsetzen. | Das in CONNACK angekündigte Limit gilt pro Paket, auch für Bestätigungen, Keepalive, Sitzungsfortsetzung und das Trennen. Wenn ein erforderliches Paket nicht passt, wird die Verbindung geschlossen. |
+| 2 | Ausgehandelte Sitzungsdauer und Reihenfolge der QoS‑2-Wiederholung korrigieren. | Der vom Broker angekündigte Ablauf gilt auch bei lokal eingestellter Sitzungsdauer null. Offene QoS-Pakete behalten ihre Paketkennungen. Wiederholte PUBREL folgen der Reihenfolge der empfangenen PUBREC. |
+| 3 | Broker-Fähigkeiten und eingehende Pakete durchgängig prüfen. | Der Klient weist nicht unterstützte Wildcard- und Shared-Abos vor dem Versand ab. Ungültige Paketwerte und Bestätigungen werden als Protokollfehler behandelt. |
+| 4 | Konformität systematisch nachweisen. | Alle einschlägigen OASIS-Pflichtanforderungen sind mit Test oder nachvollziehbarer Prüfung belegt. Kritische Abläufe werden unter Symcon 9.0 mit Mosquitto und einer unabhängigen MQTT‑5-Gegenstelle geprüft. |
+| 5 | Abonnementoptionen und Nachrichteneigenschaften ergänzen. | Eigene Subscription Identifiers, Retain As Published und die Retain-Handling-Varianten sind einstellbar. Der Last Will unterstützt zusätzliche Eigenschaften wie Nachrichtenablauf, Content Type und User Properties. |
+| 6 | Topic Aliases für Empfang und Versand ergänzen. | Beide Richtungen halten die ausgehandelten Alias-Grenzen ein. Jede neue TCP-Verbindung beginnt mit leeren Zuordnungen. |
+| 7 | Erweiterte Anmeldung und weitere Verbindungsoptionen ergänzen. | AUTH und erneute Authentifizierung werden mit konkret unterstützten Verfahren geprüft. Server Reference und WebSocket/WSS sind eigene Erweiterungen für die Verbindung. |
+
+Schritt 1 ist umgesetzt. Die Prüfung deckt `[MQTT-3.2.2-15]` aus Abschnitt 3.2.2.3.6 ab. Die lokale Windows-Testgruppe mit Mosquitto 2.1.4 prüft unter anderem die Paketgrenzen für QoS-Bestätigungen, Keepalive und Sitzungsfortsetzung. In einer isolierten Windows-Instanz mit Symcon 9.0 lieferte der Klient ein vier Byte großes PUBACK bei einem Limit von vier Byte aus und hielt ein fünf Byte großes PUBCOMP zurück. Beim Deaktivieren des Klienten wurde `DISCONNECT` bei zwei Byte gesendet. Bei einem Limit von einem Byte wurde der Socket ohne MQTT-Paket geschlossen.
 
 ## Entwicklung und Prüfung
 

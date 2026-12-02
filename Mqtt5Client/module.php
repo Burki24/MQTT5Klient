@@ -284,6 +284,7 @@ class MQTT5Client extends IPSModuleStrict
             $session = $this->session();
             if ($session->state['phase'] === 'online') {
                 $this->SetBuffer('ClosingToken', $session->state['token']);
+                $this->SetBuffer('ClosingGracefully', $session->permitsPacketSize(strlen(Packet::NORMAL_DISCONNECT)) ? '1' : '');
             }
             foreach (['TransportRevision', 'Partial', 'Outbound', 'Configured', 'RuntimeSubscriptions', 'SubscriptionConfirmations'] as $name) {
                 $this->SetBuffer($name, '');
@@ -381,14 +382,20 @@ class MQTT5Client extends IPSModuleStrict
         }
         $reply = $this->locked(function () use ($data, $event, $token, &$message): array
         {
-            if ($event === 'Tick' && $token !== '' && $token === $this->GetBuffer('ClosingToken')) {
+            $closing = $token !== '' && $token === $this->GetBuffer('ClosingToken');
+            if ($event === 'Tick' && $closing) {
+                $graceful = $this->GetBuffer('ClosingGracefully') === '1';
                 $this->SetBuffer('ClosingToken', '');
-                return ['Close' => true, 'Graceful' => true];
+                $this->SetBuffer('ClosingGracefully', '');
+                return ['Close' => true, 'Graceful' => $graceful];
             }
             if ($event === 'Disconnect') {
-                $state = $this->session()->state;
-                return ['Graceful' => $token !== '' && ($token === $this->GetBuffer('ClosingToken')
-                    || ($state['phase'] === 'online' && $token === $state['token']))];
+                if ($closing) {
+                    return ['Graceful' => $this->GetBuffer('ClosingGracefully') === '1'];
+                }
+                $session = $this->session();
+                return ['Graceful' => $token !== '' && $session->state['phase'] === 'online'
+                    && $token === $session->state['token'] && $session->permitsPacketSize(strlen(Packet::NORMAL_DISCONNECT))];
             }
             if ($this->GetBuffer('Configured') !== '1') {
                 return [];
@@ -590,6 +597,7 @@ class MQTT5Client extends IPSModuleStrict
     private function open(Session $session, string $token, int $socket): string
     {
         $this->SetBuffer('ClosingToken', '');
+        $this->SetBuffer('ClosingGracefully', '');
         $this->SetBuffer('SubscriptionConfirmations', '');
         $resume = ($session->state['expiry'] ?? 0) > 0
             && ($session->state['socket'] ?? 0) === $socket && !$this->sessionExpired($session);
@@ -658,7 +666,7 @@ class MQTT5Client extends IPSModuleStrict
             $packet = $release ? Packet::frame(0x62, pack('n', $id)) : $this->frames()->read('Sent' . $id);
             $header = $packet === '' ? 0 : ord($packet[0]);
             $limits = $session->state['limits'];
-            if ($packet === '' || strlen($packet) > ($limits['MaximumPacketSize'] ?? Packet::LIMIT)
+            if ($packet === '' || !$session->permitsPacketSize(strlen($packet))
                 || (!$release && ((($header >> 1) & 3) > ($limits['MaximumQoS'] ?? 2)
                 || (($header & 1) !== 0 && ($limits['RetainAvailable'] ?? 1) === 0)))) {
                 $this->reset('reset');
@@ -797,8 +805,9 @@ class MQTT5Client extends IPSModuleStrict
             }
         }
         if ($state['ping'] === 0 && $state['keepAlive'] > 0 && $now - $state['lastSent'] >= max(1, $state['keepAlive'] - 1)) {
+            $packet = $session->outgoing(0xc0);
             $session->state['ping'] = $now;
-            return $this->replay($session, Packet::frame(0xc0));
+            return $this->replay($session, $packet);
         }
         return $this->replay($session, '');
     }

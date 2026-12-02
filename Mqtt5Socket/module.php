@@ -346,7 +346,7 @@ class MQTT5Socket extends IPSModuleStrict
         $this->locked(fn () => $this->clearQueue());
         if ($worker !== null) {
             try {
-                Transport::request($worker, '/stop', $graceful ? "\xe0\x00" : '');
+                Transport::request($worker, '/stop', $graceful ? Packet::NORMAL_DISCONNECT : '');
             } catch (RuntimeException) {
                 // A former worker exits automatically when its control socket is no longer polled.
             }

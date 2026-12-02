@@ -1,3 +1,9 @@
+# Unveröffentlicht
+
+## Fixes
+
+- **MQTT 5 Client** hält das vom Broker ausgehandelte Paketlimit auch bei Bestätigungen, Keepalive und Sitzungsfortsetzung ein. Wenn ein erforderliches Steuerpaket zu groß ist, meldet der Klient den Grund und schließt die Verbindung.
+
 # 02.12.2026 - Version 0.39 (Beta)
 
 ## Neu

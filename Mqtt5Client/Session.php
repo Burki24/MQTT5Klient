@@ -97,6 +97,22 @@ final class Session
         return $packet;
     }
 
+    public function outgoing(int $header, string $body = ''): string
+    {
+        $packet = Packet::frame($header, $body);
+        if (!$this->permitsPacketSize(strlen($packet))) {
+            throw new RuntimeException('The packet exceeds the MQTT broker size limit.');
+        }
+        return $packet;
+    }
+
+    public function permitsPacketSize(int $bytes): bool
+    {
+        $limit = $this->state['limits']['MaximumPacketSize'] ?? Packet::LIMIT;
+        // On 32-bit PHP an unsigned limit above PHP_INT_MAX unpacks as a negative integer.
+        return $bytes <= Packet::LIMIT && ($limit < 0 || $bytes <= $limit);
+    }
+
     public static function readPublication(int $header, Packet $packet): array
     {
         $qos = ($header >> 1) & 3;
@@ -149,21 +165,23 @@ final class Session
                 throw new RuntimeException('Too many MQTT messages are awaiting confirmation.');
             }
             $duplicate = isset($this->state['incoming'][$id]);
+            $reply = $this->outgoing(0x50, pack('n', $id));
             $this->state['incoming'][$id] = true;
-            return ['hold' => $id, 'duplicate' => $duplicate, 'reply' => Packet::frame(0x50, pack('n', $id))];
+            return ['hold' => $id, 'duplicate' => $duplicate, 'reply' => $reply];
         }
-        return ['message' => $message, 'reply' => $qos === 1 ? Packet::frame(0x40, pack('n', $id)) : ''];
+        return ['message' => $message, 'reply' => $qos === 1 ? $this->outgoing(0x40, pack('n', $id)) : ''];
     }
 
     private function releaseMessage(Packet $packet): array
     {
         [$id, $reason] = $this->readAcknowledgement($packet);
         $pending = isset($this->state['incoming'][$id]);
+        $reply = $this->outgoing(0x70, pack('n', $id) . ($pending ? '' : "\x92"));
         unset($this->state['incoming'][$id]);
         return [
             'release' => $id,
             'deliver' => $pending && $reason < 0x80,
-            'reply'   => Packet::frame(0x70, pack('n', $id) . ($pending ? '' : "\x92"))
+            'reply'   => $reply
         ];
     }
 
@@ -173,11 +191,12 @@ final class Session
         $publication = $this->state['outgoing'][$id] ?? [];
         $expected = $publication['expected'] ?? '';
         if ($type === 'PUBREC' && $reason < 0x80 && in_array($expected, ['PUBREC', 'PUBCOMP'], true)) {
+            $reply = $this->outgoing(0x62, pack('n', $id));
             $publication['expected'] = 'PUBCOMP';
             $publication['since'] = time();
             $publication['receivedReason'] ??= $reason;
             $this->state['outgoing'][$id] = $publication;
-            return ['reply' => Packet::frame(0x62, pack('n', $id))];
+            return ['reply' => $reply];
         }
         if ($expected !== $type) {
             throw new RuntimeException('The broker sent an unexpected MQTT publication confirmation.');
@@ -247,15 +266,6 @@ final class Session
             throw new RuntimeException('The broker returned an invalid MQTT packet identifier.');
         }
         return $id;
-    }
-
-    private function outgoing(int $header, string $body): string
-    {
-        $packet = Packet::frame($header, $body);
-        if (strlen($packet) > ($this->state['limits']['MaximumPacketSize'] ?? Packet::LIMIT)) {
-            throw new RuntimeException('The packet exceeds the MQTT broker size limit.');
-        }
-        return $packet;
     }
 
     private function nextIdentifier(): int

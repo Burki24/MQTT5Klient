@@ -10,6 +10,7 @@ final class Packet
 {
     public const LIMIT = 1048576;
     public const RECEIVE_MAXIMUM = 8;
+    public const NORMAL_DISCONNECT = "\xe0\x00";
     public const PUBLISH_PROPERTIES = [
         'PayloadFormatIndicator', 'MessageExpiryInterval', 'ContentType', 'ResponseTopic', 'CorrelationData', 'UserProperties'
     ];
