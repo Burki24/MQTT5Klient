@@ -453,7 +453,10 @@ PS;
         $directory = str_replace("'", "''", str_replace('/', '\\', $this->directory));
         $bootstrap = <<<'PS'
 $executable = [IO.Path]::GetFullPath((Join-Path $brokerDirectory 'runtime/mosquitto.exe'))
-$broker = @(Get-Process -Name mosquitto -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $executable })
+$broker = @(Get-Process -Name mosquitto -ErrorAction SilentlyContinue | Where-Object {
+    $processPath = $_.Path
+    $processPath -and ([IO.Path]::GetFullPath($processPath) -ieq $executable)
+})
 if ($broker.Count -gt 1) { throw 'Multiple processes use the same broker executable' }
 $broker = $broker | Select-Object -First 1
 PS;
