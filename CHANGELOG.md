@@ -1,5 +1,9 @@
 # Unveröffentlicht
 
+## Neu
+
+- **MQTT 5 Client** macht Broker-Bestätigungen für einzelne QoS-1- und QoS-2-Sendungen per PHP abrufbar. Parallele Veröffentlichungen und nach einer Wiederverbindung erneut vergebene Paket-IDs bleiben unterscheidbar.
+
 ## Fixes
 
 - **MQTT 5 Socket** zeigt fehlende Transportvoraussetzungen direkt in der Instanzkonfiguration an. Der Socket prüft die Plattform, die Transportdatei und die benötigten PHP-Funktionen vor dem Start.

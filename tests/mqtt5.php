@@ -179,6 +179,15 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $publication = $client->Publish($secret . '/out', $secret, 1, false, $properties);
     check($publication === 2, 'The publish method must return the packet identifier without consuming one on rejected writes.');
     $transport('Frame', Packet::frame(0x40, pack('n', $publication) . "\x87\0"));
+    $accepted = $client->PublishTracked('fixture/accepted', '', 2, false, '{}');
+    $denied = $client->PublishTracked('fixture/denied', '', 1, false, '{}');
+    check($accepted !== $denied && $client->GetPublishConfirmation($accepted) === [], 'Pending tracked publications must have distinct references.');
+    $transport('Frame', Packet::frame(0x40, pack('n', 4) . "\x87\0"));
+    $transport('Frame', Packet::frame(0x50, pack('n', 3) . "\x10\0"));
+    check($client->GetPublishConfirmation($accepted) === [], 'QoS 2 must wait for PUBCOMP.');
+    $transport('Frame', Packet::frame(0x70, pack('n', 3)));
+    check($client->GetPublishConfirmation($accepted) === ['PacketId' => 3, 'ReasonCode' => 0x10], 'PUBCOMP must preserve a no-subscribers result from PUBREC.');
+    check($client->GetPublishConfirmation($denied) === ['PacketId' => 4, 'ReasonCode' => 0x87], 'A separate acknowledgement must not overwrite the denial.');
     $transport('Frame', Packet::frame(0x30, Packet::field($secret . '/in', true) . "\0" . $secret));
     $lastMessage = IPS_GetObjectIDByIdent('LastMessage', $instance);
     $last = json_decode(GetValue($lastMessage), true, flags: JSON_THROW_ON_ERROR);
@@ -283,6 +292,7 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $interruptionTime = IPS_GetObjectIDByIdent('LastInterruptionAt', $instance);
     $interruptionReason = IPS_GetObjectIDByIdent('LastInterruptionReason', $instance);
     check(GetValue($interruptionTime) === 0, 'A rejected login is not an interruption of an established session.');
+    $pending = $client->PublishTracked('fixture/pending', '', 1, false, '{}');
     $transport('Frame', "\xe0\x01\x8e");
     $time = GetValue($interruptionTime);
     $reason = GetValue($interruptionReason);
@@ -291,6 +301,13 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $transport('Frame', "\x20\x03\x00\x00\x00");
     check(statusIs($instance, IS_ACTIVE) && GetValue($interruptionTime) === $time
         && GetValue($interruptionReason) === $reason, 'Reconnection must preserve the last interruption.');
+    foreach ([2, 3, 4, 5] as $packetID) {
+        $afterReconnect = $client->PublishTracked('fixture/reconnected', '', 1, false, '{}');
+        $transport('Frame', Packet::frame(0x40, pack('n', $packetID)));
+        check($client->GetPublishConfirmation($afterReconnect) === ['PacketId' => $packetID, 'ReasonCode' => 0], 'A reused packet ID must have a new reference after reconnect.');
+    }
+    check($client->GetPublishConfirmation($denied)['ReasonCode'] === 0x87, 'Reconnect must not relabel an already confirmed publication.');
+    check($client->GetPublishConfirmation($pending) === [], 'A new acknowledgement with the same packet ID must not complete an old pending publication.');
 }
 
 function checkBridgeConfiguration(): void

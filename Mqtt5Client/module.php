@@ -22,6 +22,8 @@ class MQTT5Client extends IPSModuleStrict
     private const KEEP_ALIVE = 30;
     private const TIMEOUT = 10;
     private const MESSAGE_VARIABLE_LIMIT = 1024 * 1024;
+    private const CONFIRMATION_LIFETIME = 300;
+    private const CONFIRMATION_LIMIT = 512;
 
     public function Create(): void
     {
@@ -119,6 +121,32 @@ class MQTT5Client extends IPSModuleStrict
         );
     }
 
+    public function PublishTracked(string $Topic, #[SensitiveParameter] string $Payload, int $QoS, bool $Retain, string $Properties): string
+    {
+        if (!in_array($QoS, [1, 2], true)) {
+            throw new RuntimeException($this->Translate('Enter a valid publish topic and QoS.'));
+        }
+        $reference = bin2hex(random_bytes(16));
+        $this->DebugFlowCall(
+            __FUNCTION__,
+            __LINE__,
+            fn (): int => $this->locked(fn (): int => $this->publishMessage($Topic, $Payload, $QoS, $Retain, $Properties, $reference)),
+            false,
+            ['Schnittstelle' => 'MQTT-Broker', 'QoS' => $QoS, 'Retain' => $Retain, 'NutzdatenBytes' => strlen($Payload)]
+        );
+        return $reference;
+    }
+
+    public function GetPublishConfirmation(string $Reference): array
+    {
+        $confirmations = json_decode($this->GetBuffer('PublishConfirmations'), true);
+        $entry = $confirmations[$Reference] ?? [];
+        if (($entry['expiresAt'] ?? 0) <= time()) {
+            return [];
+        }
+        return $entry['result'];
+    }
+
     private function registerConfiguration(): void
     {
         parent::Create();
@@ -193,7 +221,7 @@ class MQTT5Client extends IPSModuleStrict
         $this->Publish($parameters['topic'], $parameters['payload'], $parameters['qos'], $parameters['retain'], '{}');
     }
 
-    private function publishMessage(string $topic, string $payload, int $qos, bool $retain, string $propertiesJson): int
+    private function publishMessage(string $topic, string $payload, int $qos, bool $retain, string $propertiesJson, ?string $confirmation = null): int
     {
         $session = $this->session();
         try {
@@ -205,6 +233,9 @@ class MQTT5Client extends IPSModuleStrict
                 throw new RuntimeException('Enter the MQTT properties as a JSON object.');
             }
             [$id, $packet] = $session->publish($topic, $payload, $qos, $retain, $properties);
+            if ($confirmation !== null) {
+                $session->state['outgoing'][$id]['confirmation'] = $confirmation;
+            }
             $result = $this->SendDataToParent(json_encode([
                 'DataID' => DataFlow::TX, 'Token' => $session->state['token'], 'Buffer' => bin2hex($packet)
             ], JSON_THROW_ON_ERROR));
@@ -335,6 +366,9 @@ class MQTT5Client extends IPSModuleStrict
             $this->DebugFlowWriteValue('SubscriptionsResult', json_encode($event['subscriptions'], JSON_THROW_ON_ERROR), __FUNCTION__, __LINE__, false);
         }
         if (isset($event['publication'])) {
+            if (isset($event['confirmation'])) {
+                $this->storePublishConfirmation($event['confirmation'], $event['publication']);
+            }
             $reason = $event['publication']['ReasonCode'];
             $this->DebugFlowEvent(__FUNCTION__, __LINE__, $reason < 0x80 ? 'EMPFANG' : 'FEHLER', $reason < 0x80
                 ? 'Der Broker hat die Veröffentlichung bestätigt.'
@@ -353,6 +387,15 @@ class MQTT5Client extends IPSModuleStrict
             $response['Deliver'] = $event['deliver'];
         }
         return $response;
+    }
+
+    private function storePublishConfirmation(string $reference, array $result): void
+    {
+        $now = time();
+        $confirmations = json_decode($this->GetBuffer('PublishConfirmations'), true) ?? [];
+        $confirmations = array_filter($confirmations, static fn (array $entry): bool => $entry['expiresAt'] > $now);
+        $confirmations[$reference] = ['expiresAt' => $now + self::CONFIRMATION_LIFETIME, 'result' => $result];
+        $this->SetBuffer('PublishConfirmations', json_encode(array_slice($confirmations, -self::CONFIRMATION_LIMIT, null, true), JSON_THROW_ON_ERROR));
     }
 
     private function deliver(#[SensitiveParameter] array $message): void

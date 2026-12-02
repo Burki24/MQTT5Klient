@@ -152,16 +152,24 @@ final class Session
     private function acknowledge(Packet $packet, string $type): array
     {
         [$id, $reason] = $this->readAcknowledgement($packet);
-        $expected = $this->state['outgoing'][$id]['expected'] ?? '';
+        $publication = $this->state['outgoing'][$id] ?? [];
+        $expected = $publication['expected'] ?? '';
         if ($type === 'PUBREC' && $reason < 0x80 && in_array($expected, ['PUBREC', 'PUBCOMP'], true)) {
-            $this->state['outgoing'][$id] = ['expected' => 'PUBCOMP', 'since' => time()];
+            $publication['expected'] = 'PUBCOMP';
+            $publication['since'] = time();
+            $publication['receivedReason'] ??= $reason;
+            $this->state['outgoing'][$id] = $publication;
             return ['reply' => Packet::frame(0x62, pack('n', $id))];
         }
         if ($expected !== $type) {
             throw new RuntimeException('The broker sent an unexpected MQTT publication confirmation.');
         }
         unset($this->state['outgoing'][$id]);
-        return ['publication' => ['PacketId' => $id, 'ReasonCode' => $reason]];
+        $result = ['publication' => ['PacketId' => $id, 'ReasonCode' => $reason === 0 ? ($publication['receivedReason'] ?? 0) : $reason]];
+        if (isset($publication['confirmation'])) {
+            $result['confirmation'] = $publication['confirmation'];
+        }
+        return $result;
     }
 
     private function subscriptionResult(Packet $packet): array

@@ -36,6 +36,8 @@ Unterstützte Eigenschaften beim Senden sind `PayloadFormatIndicator`, `MessageE
 - **Abo-Bestätigungen** zeigt die MQTT‑5-Reason-Codes nach Topic-Filter. Die Werte 0, 1 und 2 geben die vom Broker zugewiesene QoS-Stufe an.
 - **Sendebestätigung** zeigt bei QoS 1 und 2 die Paket-ID und den MQTT‑5-Reason-Code. `MOSQ5_Publish` gibt diese Paket-ID zurück. Bei QoS 0 liefert die Funktion 0 zurück.
 
+Für parallele Sendungen verwenden PHP-Skripte bei QoS 1 oder 2 `MOSQ5_PublishTracked($instanceID, $topic, $payload, $qos, $retain, $properties)`. Die Funktion liefert eine eindeutige Referenz zur späteren Abfrage mit `MOSQ5_GetPublishConfirmation($instanceID, $reference)`. Das Ergebnis enthält `PacketId` und `ReasonCode`. Ein leeres Array bedeutet, dass für die Referenz aktuell keine Bestätigung vorliegt. Die letzten 512 abgeschlossenen Bestätigungen sind bis zu fünf Minuten verfügbar. Beim Verbindungswechsel bleibt eine bereits eingegangene Bestätigung über ihre Referenz abrufbar.
+
 Der Klient startet bei jeder Verbindung mit einer neuen Sitzung. Nachrichten und Bestätigungen, die bei einem Verbindungsabbruch noch ausstehen, werden über diese Sitzungsgrenze hinweg verworfen. Der Empfang unterstützt MQTT-Pakete bis 1 MiB. Der I/O-Sendepuffer nimmt insgesamt bis zu 240 KiB MQTT-Paketdaten auf. Erweiterte Authentifizierung, Topic Aliases und Last Will sind in dieser Ausbaustufe nicht verfügbar. Die MQTT-Zugangsdaten sind Bestandteil der Instanzeinstellungen und damit der Datensicherung.
 
 ## Lizenz
