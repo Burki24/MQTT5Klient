@@ -38,7 +38,24 @@ Unterstützte Eigenschaften beim Senden sind `PayloadFormatIndicator`, `MessageE
 
 Für parallele Sendungen verwenden PHP-Skripte bei QoS 1 oder 2 `MOSQ5_PublishTracked($instanceID, $topic, $payload, $qos, $retain, $properties)`. Die Funktion liefert eine eindeutige Referenz zur späteren Abfrage mit `MOSQ5_GetPublishConfirmation($instanceID, $reference)`. Das Ergebnis enthält `PacketId` und `ReasonCode`. Ein leeres Array bedeutet, dass für die Referenz aktuell keine Bestätigung vorliegt. Die letzten 512 abgeschlossenen Bestätigungen sind bis zu fünf Minuten verfügbar. Beim Verbindungswechsel bleibt eine bereits eingegangene Bestätigung über ihre Referenz abrufbar.
 
-Der Klient startet bei jeder Verbindung mit einer neuen Sitzung. Nachrichten und Bestätigungen, die bei einem Verbindungsabbruch noch ausstehen, werden über diese Sitzungsgrenze hinweg verworfen. Der Empfang unterstützt MQTT-Pakete bis 1 MiB. Der I/O-Sendepuffer nimmt insgesamt bis zu 240 KiB MQTT-Paketdaten auf. Erweiterte Authentifizierung, Topic Aliases und Last Will sind in dieser Ausbaustufe nicht verfügbar. Die MQTT-Zugangsdaten sind Bestandteil der Instanzeinstellungen und damit der Datensicherung.
+`MOSQ5_GetBrokerCapabilities($instanceID)` liefert bei aktiver MQTT-Verbindung `MaximumQoS`, `MaximumPacketSize` (Bytes oder `null`, wenn der Broker keine Grenze meldet), `ReceiveMaximum` und `RetainAvailable`. Ohne aktive MQTT-Verbindung liefert die Funktion ein leeres Array.
+
+`MOSQ5_GetZigbeeBridgeTopics($instanceID)` liefert die als online gemeldeten, einstufigen Zigbee2MQTT-Basistopics der aktuellen Sitzung. Dafür muss ein vorhandenes Abonnement die jeweiligen `<Basistopic>/bridge/state`-Meldungen empfangen. Beim Neuverbinden liefern gespeicherte Statusmeldungen die Liste erneut. Pro Client werden bis zu 256 Einträge gehalten.
+
+Mit `MOSQ5_GetPublishStatus($instanceID, $reference)` können Skripte die nächste Aktion vom Feld `Status` abhängig machen.
+
+| `Status` | Bedeutung | Zusätzliche Felder |
+| --- | --- | --- |
+| `pending` | Die abschließende Broker-Bestätigung steht aus. Bei QoS 2 wartet der Klient nach einem erfolgreichen PUBREC auf PUBCOMP. | `PacketId` |
+| `confirmed` | Der Broker hat die Veröffentlichung bestätigt. Dazu zählt auch der Reason-Code `0x10`, wenn keine Abonnenten zum Topic passen. | `PacketId`, `ReasonCode` |
+| `rejected` | Der Broker hat einen MQTT-Reason-Code ab `0x80` zurückgegeben. | `PacketId`, `ReasonCode` |
+| `aborted` | Die Sitzung endete vor der abschließenden Bestätigung. Ob der Broker die Nachricht zuvor verarbeitet hat, bleibt offen. | `PacketId` |
+| `expired` | Die Referenz ist noch bekannt. Die fünfminütige Ergebnisfrist ist abgelaufen. | |
+| `unknown` | Für die Referenz ist kein Eintrag vorhanden, etwa nach einem Symcon-Neustart oder wenn neuere Ergebnisse sie verdrängt haben. | |
+
+Der Klient hält bis zu 512 Broker-Bestätigungen und 512 Abbrüche im Instanzpuffer. Nach fünf Minuten liefert die Statusabfrage `expired`, solange die Referenz noch im Puffer steht. Abbrüche belegen keinen Platz im Puffer für Broker-Bestätigungen.
+
+Der Klient startet bei jeder Verbindung mit einer neuen Sitzung. Beim Sitzungsende werden ausstehende Sendungen abgebrochen. Der Empfang unterstützt MQTT-Pakete bis 1 MiB. Der I/O-Sendepuffer nimmt insgesamt bis zu 240 KiB MQTT-Paketdaten auf. Erweiterte Authentifizierung, Topic Aliases und Last Will sind in dieser Ausbaustufe nicht verfügbar. Die MQTT-Zugangsdaten sind Bestandteil der Instanzeinstellungen und damit der Datensicherung.
 
 ## Lizenz
 

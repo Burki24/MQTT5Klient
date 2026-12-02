@@ -158,10 +158,20 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     check(str_starts_with(hex2bin($transport('Open')['Buffer']), "\x10"), 'An opened socket must return an MQTT CONNECT.');
     $transport('Frame', "\x20\x03\x00\x87\x00");
     check(statusIs($instance, IS_INACTIVE), 'A denied login must still deactivate the client.');
+    check($client->GetBrokerCapabilities() === [], 'Disconnected clients must expose no broker limits.');
+    $transport('Open');
+    $limits = "\x24\x01\x27" . pack('N', 8192) . "\x21\x00\x04\x25\x00";
+    $transport('Frame', Packet::frame(0x20, "\0\0" . chr(strlen($limits)) . $limits));
+    check($client->GetBrokerCapabilities() === [
+        'MaximumQoS' => 1, 'MaximumPacketSize' => 8192, 'ReceiveMaximum' => 4, 'RetainAvailable' => false
+    ], 'The capability API must expose the current CONNACK limits.');
     $transport('Open');
     $transport('Frame', "\x20\x03\x00\x00\x00");
     $transport('Frame', "\x90\x04\x00\x01\x00\x01");
     check(statusIs($instance, IS_ACTIVE), 'An accepted CONNACK must still activate the client.');
+    check($client->GetBrokerCapabilities() === [
+        'MaximumQoS' => 2, 'MaximumPacketSize' => null, 'ReceiveMaximum' => 65535, 'RetainAvailable' => true
+    ], 'A new connection must use protocol defaults for omitted broker limits.');
     check(
         $transport('Tick', '', 'obsolete-token') === ['Close' => true] && statusIs($instance, IS_ACTIVE),
         'An obsolete transport must not modify the active MQTT session.'
@@ -182,12 +192,17 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $accepted = $client->PublishTracked('fixture/accepted', '', 2, false, '{}');
     $denied = $client->PublishTracked('fixture/denied', '', 1, false, '{}');
     check($accepted !== $denied && $client->GetPublishConfirmation($accepted) === [], 'Pending tracked publications must have distinct references.');
+    check($client->GetPublishStatus($accepted) === ['Status' => 'pending', 'PacketId' => 3]
+        && $client->GetPublishStatus($denied) === ['Status' => 'pending', 'PacketId' => 4], 'Both QoS levels must report pending until acknowledged.');
+    check($client->GetPublishStatus(str_repeat('0', 32)) === ['Status' => 'unknown'], 'An unrecognized reference must report unknown.');
     $transport('Frame', Packet::frame(0x40, pack('n', 4) . "\x87\0"));
     $transport('Frame', Packet::frame(0x50, pack('n', 3) . "\x10\0"));
-    check($client->GetPublishConfirmation($accepted) === [], 'QoS 2 must wait for PUBCOMP.');
+    check($client->GetPublishConfirmation($accepted) === [] && $client->GetPublishStatus($accepted)['Status'] === 'pending', 'QoS 2 must wait for PUBCOMP.');
     $transport('Frame', Packet::frame(0x70, pack('n', 3)));
     check($client->GetPublishConfirmation($accepted) === ['PacketId' => 3, 'ReasonCode' => 0x10], 'PUBCOMP must preserve a no-subscribers result from PUBREC.');
     check($client->GetPublishConfirmation($denied) === ['PacketId' => 4, 'ReasonCode' => 0x87], 'A separate acknowledgement must not overwrite the denial.');
+    check($client->GetPublishStatus($accepted) === ['Status' => 'confirmed', 'PacketId' => 3, 'ReasonCode' => 0x10], 'No matching subscribers is a successful MQTT acknowledgement.');
+    check($client->GetPublishStatus($denied) === ['Status' => 'rejected', 'PacketId' => 4, 'ReasonCode' => 0x87], 'A negative broker acknowledgement must report rejected.');
     $transport('Frame', Packet::frame(0x30, Packet::field($secret . '/in', true) . "\0" . $secret));
     $lastMessage = IPS_GetObjectIDByIdent('LastMessage', $instance);
     $last = json_decode(GetValue($lastMessage), true, flags: JSON_THROW_ON_ERROR);
@@ -293,7 +308,11 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $interruptionReason = IPS_GetObjectIDByIdent('LastInterruptionReason', $instance);
     check(GetValue($interruptionTime) === 0, 'A rejected login is not an interruption of an established session.');
     $pending = $client->PublishTracked('fixture/pending', '', 1, false, '{}');
+    $pendingQos2 = $client->PublishTracked('fixture/pending-qos2', '', 2, false, '{}');
+    $transport('Frame', Packet::frame(0x50, pack('n', 6)));
     $transport('Frame', "\xe0\x01\x8e");
+    check($client->GetPublishStatus($pending) === ['Status' => 'aborted', 'PacketId' => 5]
+        && $client->GetPublishStatus($pendingQos2) === ['Status' => 'aborted', 'PacketId' => 6], 'Session loss must abort both unconfirmed QoS levels, including QoS 2 after PUBREC.');
     $time = GetValue($interruptionTime);
     $reason = GetValue($interruptionReason);
     check($time >= time() - 3 && str_contains($reason, '0x8E'), 'The interrupted session must retain its time and MQTT reason code.');
@@ -305,9 +324,38 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
         $afterReconnect = $client->PublishTracked('fixture/reconnected', '', 1, false, '{}');
         $transport('Frame', Packet::frame(0x40, pack('n', $packetID)));
         check($client->GetPublishConfirmation($afterReconnect) === ['PacketId' => $packetID, 'ReasonCode' => 0], 'A reused packet ID must have a new reference after reconnect.');
+        check($client->GetPublishStatus($afterReconnect) === ['Status' => 'confirmed', 'PacketId' => $packetID, 'ReasonCode' => 0], 'A successful QoS 1 result must be linked to the new reference.');
     }
     check($client->GetPublishConfirmation($denied)['ReasonCode'] === 0x87, 'Reconnect must not relabel an already confirmed publication.');
-    check($client->GetPublishConfirmation($pending) === [], 'A new acknowledgement with the same packet ID must not complete an old pending publication.');
+    check($client->GetPublishConfirmation($pending) === [] && $client->GetPublishStatus($pending) === ['Status' => 'aborted', 'PacketId' => 5], 'A new acknowledgement with the same packet ID must not complete an aborted publication.');
+
+    $bridgeState = static function (string $topic, string $payload, string $properties = "\0") use ($transport): void
+    {
+        $transport('Frame', Packet::frame(0x31, Packet::field($topic, true) . $properties . $payload));
+    };
+    $bridgeState('first/bridge/state', '{"state":"online"}');
+    $bridgeState('second/bridge/state', '{"state":"online"}');
+    $bridgeState('irrelevant/state', '{"state":"online"}');
+    $bridgeState('expired/bridge/state', '{"state":"online"}', "\x05\x02\0\0\0\0");
+    check($client->GetZigbeeBridgeTopics() === ['first', 'second'], 'Discovery must expose only live Zigbee2MQTT base topics.');
+    $bridgeState('first/bridge/state', '{"state":"offline"}');
+    check($client->GetZigbeeBridgeTopics() === ['second'], 'An offline bridge must disappear even when its state is seen during the session.');
+    $bridgeState('second/bridge/state', '');
+    check($client->GetZigbeeBridgeTopics() === [], 'Deleting a retained state must remove the bridge.');
+    $bridgeState('first/bridge/state', '{"state":"online"}');
+    $transport('Open');
+    $transport('Frame', "\x20\x03\x00\x00\x00");
+    check($client->GetZigbeeBridgeTopics() === [], 'A new session must not expose stale bridge states.');
+    $bridgeState('first/bridge/state', '{"state":"online"}');
+    check($client->GetZigbeeBridgeTopics() === ['first'], 'Retained bridge states must repopulate discovery after reconnect.');
+
+    $setBuffer = new ReflectionMethod(IPSModuleStrict::class, 'SetBuffer');
+    foreach (['PublishConfirmations' => $denied, 'AbortedPublications' => $pending] as $buffer => $reference) {
+        $entries = json_decode($getBuffer->invoke($client, $buffer), true, flags: JSON_THROW_ON_ERROR);
+        $entries[$reference]['expiresAt'] = time() - 1;
+        $setBuffer->invoke($client, $buffer, json_encode($entries, JSON_THROW_ON_ERROR));
+        check($client->GetPublishConfirmation($reference) === [] && $client->GetPublishStatus($reference) === ['Status' => 'expired'], 'A retained reference with an expired result must report expired.');
+    }
 }
 
 function checkBridgeConfiguration(): void

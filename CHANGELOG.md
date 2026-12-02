@@ -1,3 +1,12 @@
+# Unveröffentlicht
+
+## Neu
+
+- **MQTT 5 Client** stellt die ausgehandelten Broker-Grenzen für QoS, Paketgröße, Empfangsfenster und gespeicherte Nachrichten über `MOSQ5_GetBrokerCapabilities` bereit.
+- **MQTT 5 Client** stellt über `MOSQ5_GetZigbeeBridgeTopics` die Basistopics bereit, die der Client in seiner aktuellen Sitzung als online empfangen hat.
+
+- **MQTT 5 Client** zeigt per PHP den Status einer einzelnen QoS-1- oder QoS-2-Sendung an. Skripte können zwischen ausstehend, bestätigt, abgelehnt, abgebrochen, abgelaufen und unbekannt unterscheiden.
+
 # 02.12.2026 - Version 0.28 (Beta)
 
 ## Neu

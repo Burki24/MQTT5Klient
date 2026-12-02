@@ -22,8 +22,9 @@ class MQTT5Client extends IPSModuleStrict
     private const KEEP_ALIVE = 30;
     private const TIMEOUT = 10;
     private const MESSAGE_VARIABLE_LIMIT = 1024 * 1024;
-    private const CONFIRMATION_LIFETIME = 300;
-    private const CONFIRMATION_LIMIT = 512;
+    private const PUBLISH_RESULT_LIFETIME = 300;
+    private const PUBLISH_RESULT_LIMIT = 512;
+    private const ZIGBEE_BRIDGE_LIMIT = 256;
 
     public function Create(): void
     {
@@ -137,6 +138,37 @@ class MQTT5Client extends IPSModuleStrict
         return $reference;
     }
 
+    public function GetBrokerCapabilities(): array
+    {
+        $state = $this->session()->state;
+        if ($state['phase'] !== 'online') {
+            return [];
+        }
+        $limits = $state['limits'];
+        return [
+            'MaximumQoS'        => $limits['MaximumQoS'] ?? 2,
+            'MaximumPacketSize' => $limits['MaximumPacketSize'] ?? null,
+            'ReceiveMaximum'    => $limits['ReceiveMaximum'] ?? 65535,
+            'RetainAvailable'   => ($limits['RetainAvailable'] ?? 1) === 1
+        ];
+    }
+
+    public function GetZigbeeBridgeTopics(): array
+    {
+        return $this->locked(function (): array
+        {
+            if ($this->session()->state['phase'] !== 'online') {
+                return [];
+            }
+            $now = time();
+            $observed = json_decode($this->GetBuffer('ZigbeeBridgeTopics'), true) ?? [];
+            return array_values(array_map(
+                static fn (string $topic): string => strstr($topic, '/', true),
+                array_keys(array_filter($observed, static fn (int $expires): bool => $expires === 0 || $expires > $now))
+            ));
+        });
+    }
+
     public function GetPublishConfirmation(string $Reference): array
     {
         $confirmations = json_decode($this->GetBuffer('PublishConfirmations'), true);
@@ -145,6 +177,32 @@ class MQTT5Client extends IPSModuleStrict
             return [];
         }
         return $entry['result'];
+    }
+
+    public function GetPublishStatus(string $Reference): array
+    {
+        return $this->locked(function () use ($Reference): array
+        {
+            foreach ($this->session()->state['outgoing'] as $id => $publication) {
+                if (($publication['confirmation'] ?? null) === $Reference) {
+                    return ['Status' => 'pending', 'PacketId' => $id];
+                }
+            }
+            foreach (['PublishConfirmations', 'AbortedPublications'] as $buffer) {
+                $entries = json_decode($this->GetBuffer($buffer), true);
+                $entry = $entries[$Reference] ?? null;
+                if ($entry === null) {
+                    continue;
+                }
+                if ($entry['expiresAt'] <= time()) {
+                    return ['Status' => 'expired'];
+                }
+                $result = $entry['result'];
+                $status = isset($result['ReasonCode']) ? ($result['ReasonCode'] < 0x80 ? 'confirmed' : 'rejected') : 'aborted';
+                return ['Status' => $status, ...$result];
+            }
+            return ['Status' => 'unknown'];
+        });
     }
 
     private function registerConfiguration(): void
@@ -320,7 +378,11 @@ class MQTT5Client extends IPSModuleStrict
                     return ['Buffer' => bin2hex($packet)];
                 }
                 if ($event === 'Frame' || $event === 'Deliver') {
-                    return $this->receiveFrame($session, $data['Buffer'] ?? null, $event === 'Deliver', $message);
+                    $response = $this->receiveFrame($session, $data['Buffer'] ?? null, $event === 'Deliver', $message);
+                    if ($message !== null) {
+                        $this->rememberZigbeeBridgeTopic($message);
+                    }
+                    return $response;
                 }
             } catch (RuntimeException $error) {
                 $this->failed($error, $session->state['phase'] === 'online');
@@ -367,7 +429,7 @@ class MQTT5Client extends IPSModuleStrict
         }
         if (isset($event['publication'])) {
             if (isset($event['confirmation'])) {
-                $this->storePublishConfirmation($event['confirmation'], $event['publication']);
+                $this->storePublishResults('PublishConfirmations', [$event['confirmation'] => $event['publication']]);
             }
             $reason = $event['publication']['ReasonCode'];
             $this->DebugFlowEvent(__FUNCTION__, __LINE__, $reason < 0x80 ? 'EMPFANG' : 'FEHLER', $reason < 0x80
@@ -389,13 +451,34 @@ class MQTT5Client extends IPSModuleStrict
         return $response;
     }
 
-    private function storePublishConfirmation(string $reference, array $result): void
+    private function storePublishResults(string $buffer, array $results): void
     {
-        $now = time();
-        $confirmations = json_decode($this->GetBuffer('PublishConfirmations'), true) ?? [];
-        $confirmations = array_filter($confirmations, static fn (array $entry): bool => $entry['expiresAt'] > $now);
-        $confirmations[$reference] = ['expiresAt' => $now + self::CONFIRMATION_LIFETIME, 'result' => $result];
-        $this->SetBuffer('PublishConfirmations', json_encode(array_slice($confirmations, -self::CONFIRMATION_LIMIT, null, true), JSON_THROW_ON_ERROR));
+        $expiresAt = time() + self::PUBLISH_RESULT_LIFETIME;
+        $entries = json_decode($this->GetBuffer($buffer), true) ?? [];
+        foreach ($results as $reference => $result) {
+            $entries[$reference] = ['expiresAt' => $expiresAt, 'result' => $result];
+        }
+        $this->SetBuffer($buffer, json_encode(array_slice($entries, -self::PUBLISH_RESULT_LIMIT, null, true), JSON_THROW_ON_ERROR));
+    }
+
+    private function rememberZigbeeBridgeTopic(#[SensitiveParameter] array $message): void
+    {
+        $topic = $message['Topic'];
+        $payload = $message['Payload'];
+        if (strlen($topic) > 1024 || preg_match('~^[^/]+/bridge/state$~D', $topic) !== 1 || strlen($payload) > 1024) {
+            return;
+        }
+        $state = json_decode($payload, true)['state'] ?? null;
+        if ($payload !== '' && !in_array($state, ['online', 'offline'], true)) {
+            return;
+        }
+        $observed = json_decode($this->GetBuffer('ZigbeeBridgeTopics'), true) ?? [];
+        unset($observed[$topic]);
+        $remaining = $message['Properties']['MessageExpiryInterval'] ?? null;
+        if ($state === 'online' && $remaining !== 0) {
+            $observed[$topic] = $remaining === null ? 0 : time() + $remaining;
+        }
+        $this->SetBuffer('ZigbeeBridgeTopics', json_encode(array_slice($observed, -self::ZIGBEE_BRIDGE_LIMIT, null, true), JSON_THROW_ON_ERROR));
     }
 
     private function deliver(#[SensitiveParameter] array $message): void
@@ -529,7 +612,20 @@ class MQTT5Client extends IPSModuleStrict
 
     private function reset(string $phase = 'offline', string $token = ''): void
     {
+        $aborted = [];
+        foreach ($this->session()->state['outgoing'] as $id => $publication) {
+            if (isset($publication['confirmation'])) {
+                $aborted[$publication['confirmation']] = ['PacketId' => $id];
+            }
+        }
+        if ($aborted !== []) {
+            $this->storePublishResults('AbortedPublications', $aborted);
+            $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Ausstehende MQTT-Sendungen durch das Sitzungsende abgebrochen.', [
+                'Anzahl' => count($aborted)
+            ]);
+        }
         $this->SetBuffer('Session', '');
+        $this->SetBuffer('ZigbeeBridgeTopics', '');
         $session = $this->session();
         $session->state['phase'] = $phase;
         $session->state['token'] = $token;

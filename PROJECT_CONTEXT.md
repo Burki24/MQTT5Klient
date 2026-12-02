@@ -15,6 +15,21 @@ Die Bibliothek richtet sich an Symcon ab 9.0 mit PHP 8.5 auf Windows x64, Raspbe
 - Die Programmdaten liegen unter `MosquittoBroker/<Instanz-ID>` im Symcon-Datenverzeichnis. Der Ablagepfad grenzt auch die Prozessverwaltung auf diese Instanz ein.
 - Die Architekturentscheidungen beschreiben die lokale Installation für [Windows](docs/adr/0001-managed-windows-broker.md), [Raspberry Pi](docs/adr/0002-managed-raspberry-pi-broker.md) und [SymOS](docs/adr/0003-managed-symos-broker.md), die [Wartung der Broker-Laufzeit](docs/adr/0004-managed-broker-maintenance.md) sowie [MQTT‑5-Klient und Broker-Bridges](docs/adr/0005-mqtt5-client-and-broker-bridges.md).
 
+## Verbindlicher Entwicklungsfahrplan
+
+Die folgenden Schritte bauen auf der Beta 0.28 auf. Zielversion bleibt Symcon 9.0. QoS-Status und Sitzungsfortsetzung werden zuerst unter Windows geprüft.
+
+| Reihenfolge | Funktion | Umsetzung |
+| --- | --- | --- |
+| 1 | Status einzelner QoS-Sendungen | Bestehende Bestätigungsabfrage beibehalten und eine Statusabfrage für ausstehende, bestätigte, abgelehnte, abgebrochene, abgelaufene und unbekannte Sendungen ergänzen. QoS 1 und 2 einschließlich Verbindungsabbruch prüfen. |
+| 2 | Persistente MQTT‑5-Sitzungen | Optionale Sitzungsdauer mit Standardwert null anbieten. Bei wiederaufgenommener Sitzung offene QoS-Vorgänge fortführen. Bei einer neuen Sitzung erneut abonnieren. |
+| 3 | TLS für Broker und Bridges | Zertifikat und Schlüssel am Broker-Listener konfigurieren. Für Bridges Zielzertifikat prüfen und optional ein Client-Zertifikat vorsehen. Konfigurationsprüfung, Rückfall und Backup einbeziehen. |
+| 4 | Betriebsstatus je Bridge | Verbindungszustand, Zeitpunkt der letzten Änderung und verfügbare Fehler je Ziel anzeigen. Mit erfolgreicher Verbindung, abgelehnter Anmeldung und TLS-Fehler prüfen. |
+| 5 | Last Will für den Klienten | Optionale Offline-Nachricht mit Topic, Inhalt, QoS, Retain und Will Delay konfigurieren. Verbindungsabbruch und geordnetes Trennen prüfen. |
+| 6 | Abonnements zur Laufzeit | Skriptfunktionen zum An- und Abmelden von Topics mit Broker-Bestätigung ergänzen. Verhalten der Abonnements bei Wiederverbindung festlegen und die Konfigurationsliste erhalten. |
+| 7 | Mehrere Broker-Konten und Topic-Rechte | Konten einzeln verwalten und Lese- und Schreibrechte pro Topic vergeben. Vorhandene Passwort-Hashes erhalten sowie Konten und Rechte im Vollbackup prüfen. |
+| 8 | Mehr lokale Broker-Konfigurationen übernehmen | Zuerst TLS, danach weitere Listener und vorhandene Bridges übernehmen. Umfang der Übernahme vorher anzeigen und bei einem fehlgeschlagenen Start den ursprünglichen Dienst wieder starten. |
+
 ## Entwicklung und Prüfung
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
@@ -64,6 +79,8 @@ Der eigene Transport wurde anschließend unter Windows mit Symcon 9.0 geprüft. 
 In der Windows-Testinstanz mit Symcon 9.0 blieb die wiederhergestellte MQTT-Verbindung während 66 Sekunden aktiver Thread-Abfragen bestehen. Es lief ein externer Transportprozess und kein dauerhaft belegter Skriptthread. Die vorgemerkte Portänderung blieb ungespeichert und der Splitter abonnierte erneut. Zeitpunkt und Grund des Broker-Ausfalls blieben über fehlgeschlagene Wiederholungsversuche und die erfolgreiche Wiederverbindung erhalten. TLS mit konfigurierter CA, die Ablehnung eines unbekannten Zertifikats sowie große Retain-Nachrichten und die QoS‑2-Veröffentlichung wurden mit dem lokalen Transportprozess wiederholt.
 
 Die automatisierten Tests prüfen die Bridge mit zwei echten Broker-Prozessen auf der jeweiligen unterstützten Plattform. Der Transporttest prüft die lokale Zugriffskontrolle, fragmentierte MQTT‑5-Pakete bis 900 KiB, den Zwischenspeicher für QoS 2 und die Meldung beim Schließen der Broker-Verbindung. Der Transporttest lief unter Windows und Linux x64, die ARM64- und ARMv7-Programme wurden mit QEMU im User-Mode gegen einen lokalen TCP-Listener geprüft. Praxistests auf einem Raspberry Pi und einer physischen SymBox stehen aus.
+
+Die PHP-Statusabfrage für einzelne QoS-Sendungen wurde in der isolierten Windows-VM mit Symcon 9.0 über MQTT 5 Socket und einen lokalen Gegenpart mit gezielt gesteuerten Broker-Antworten geprüft. QoS 1 und 2 blieben bis zur abschließenden Bestätigung ausstehend. Die Abfrage unterschied eine negative Broker-Bestätigung und einen TCP-Abbruch. Die alte Referenz blieb nach einer Wiederverbindung mit erneut vergebener Paket-ID eindeutig. Der Windows-Testlauf mit SymconStubs prüft zusätzlich den Ablauf der Ergebnisfrist.
 
 Der MQTT 5 Socket meldete eine fehlende Transportdatei unter Windows mit Symcon 9.0 beim Anlegen und nach dem Anwenden der Einstellungen direkt in der Instanzkonfiguration. Nach dem Wiederherstellen der Datei und erneutem Anwenden empfing der Klient Nachrichten und abonnierte nach einem Broker-Neustart erneut. Ergänzende PHP-Tests mit SymconStubs prüften eine nicht unterstützte Plattform, deaktivierte PHP-Prozessfunktionen, abgeschaltete HTTP-Streams und fehlende OpenSSL-Schlüsselfunktionen. In diesen Fällen blieb der Transporttimer abgeschaltet. Mit konfigurierter CA und einem passwortgeschützten PEM-Schlüssel gelangen unter Symcon 9.0 auch der TLS-Verbindungsaufbau, der Nachrichtenversand und die Wiederverbindung.
 
