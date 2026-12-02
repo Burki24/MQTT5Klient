@@ -52,7 +52,7 @@ Schritt 2 ist umgesetzt. Die Prüfungen decken den Vorrang des Ablaufwerts aus C
 
 Schritt 3 ist umgesetzt. In der isolierten Windows-Instanz mit Symcon 9.0 blieben Platzhalter und gemeinsame Abonnements bei entsprechenden CONNACK-Einschränkungen lokal nachvollziehbar. Auf dem TCP-Stream erschien nur der unterstützte Filter. Ein SUBACK mit höherem als dem angeforderten QoS führte zu DISCONNECT mit `0x82`. Ein ungültiges Längenfeld führte zu `0x81`. Bei einem Broker-Paketlimit von zwei Byte schloss der Socket die Verbindung direkt. Die Wiederverbindung, die lokale Windows-Testgruppe mit Mosquitto 2.1.4 und die Go-Tests bestanden. Die Transportprogramme wurden für Windows x64 sowie Linux x64, ARM64 und ARMHF neu gebaut.
 
-Schritt 4 ist geprüft. Der Konformitätsnachweis bleibt wegen zweier bestätigter Abweichungen im Receive Maximum offen. Ein zusätzliches QoS‑1-Paket umgeht ein volles Empfangsfenster. Bei einer Sitzungsfortsetzung können ausstehende QoS‑2-Vorgänge der alten Verbindung das neue Fenster blockieren. Der [Prüfbericht zu MQTT 5](docs/mqtt5-konformitaet.md) ordnet die Nachweise und offenen Punkte den OASIS-Anforderungen zu.
+Schritt 4 ist geprüft. Die beiden dabei gefundenen Fehler im Empfangsfenster sind behoben. Unter Symcon 9.0 wurde bei vollem Fenster ein zusätzliches QoS‑1-Paket mit `0x93` abgewiesen. Beim Fortsetzen der Sitzung standen alle acht Plätze der neuen Verbindung zur Verfügung. Offene QoS‑2-Vorgänge der alten Verbindung ließen sich weiterhin abschließen. Der [Prüfbericht zu MQTT 5](docs/mqtt5-konformitaet.md) dokumentiert die Gegenprobe und die verbleibenden Prüfbereiche.
 
 ## Entwicklung und Prüfung
 

@@ -218,8 +218,14 @@ class MQTT5Socket extends IPSModuleStrict
                     return;
                 }
                 if ($status !== 200 && $status !== 204) {
-                    if ($token !== '' && in_array($wire, ['packet-size', 'packet-length'], true)) {
-                        $reply = $this->notify('FrameError', $token, ['Reason' => $wire === 'packet-size' ? 0x95 : 0x81]);
+                    $reason = match ($wire) {
+                        'packet-size'     => 0x95,
+                        'packet-length'   => 0x81,
+                        'receive-maximum' => 0x93,
+                        default           => null
+                    };
+                    if ($token !== '' && $reason !== null) {
+                        $reply = $this->notify('FrameError', $token, ['Reason' => $reason]);
                         $this->retry($token, reply: $reply);
                         return;
                     }

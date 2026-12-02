@@ -141,6 +141,7 @@ type transport struct {
 	held     map[uint16][]byte
 	incoming chan frame
 	outgoing chan outgoingFrame
+	window   receiveWindow
 }
 
 func (t *transport) monitor(server *http.Server) {
@@ -191,10 +192,13 @@ func (t *transport) connect(config configuration) {
 	defer close(t.incoming)
 	for {
 		wire, cause := readFrame(reader)
+		if cause == "" && !t.window.accept(wire) {
+			wire, cause = nil, "receive-maximum"
+		}
 		t.incoming <- frame{wire, cause}
 		if cause != "" {
 			// Leave the socket open briefly so the controller can send the MQTT error before closing.
-			if cause == "packet-length" || cause == "packet-size" {
+			if cause != "tcp-closed" {
 				<-t.stop
 			}
 			return
@@ -207,11 +211,11 @@ func (t *transport) write(socket net.Conn) {
 		select {
 		case frame := <-t.outgoing:
 			_ = socket.SetWriteDeadline(time.Now().Add(connectTimeout))
-			written, err := socket.Write(frame.wire)
+			written := t.window.write(socket, frame.wire)
 			if frame.done != nil {
-				frame.done <- err == nil && written == len(frame.wire)
+				frame.done <- written
 			}
-			if err != nil || written != len(frame.wire) {
+			if !written {
 				_ = socket.Close()
 				return
 			}

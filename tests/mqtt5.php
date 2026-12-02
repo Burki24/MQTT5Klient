@@ -82,6 +82,58 @@ function checkMqtt5Transport(): void
     }
 }
 
+function checkMqtt5ReceiveWindowTransport(): void
+{
+    [$listener, $port] = availablePort();
+    $worker = null;
+    $peer = null;
+    try {
+        $worker = Transport::start('127.0.0.1:' . $port, null, IPS_GetKernelDir());
+        $peer = stream_socket_accept($listener, 3);
+        check(is_resource($peer), 'The receive-window test peer did not connect.');
+        stream_set_timeout($peer, 3);
+        $publish = static function (int $header, int $id) use ($peer, $worker): array
+        {
+            $identifier = $id === 0 ? '' : pack('n', $id);
+            sendPacket($peer, $header, mqttString('fixture') . $identifier . "\0payload");
+            $deadline = microtime(true) + 3;
+            do {
+                $response = Transport::request($worker, '/poll');
+                if ($response[0] !== 202 && $response[0] !== 204) {
+                    return $response;
+                }
+                usleep(10000);
+            } while (microtime(true) < $deadline);
+            return $response;
+        };
+        $limit = Packet::RECEIVE_MAXIMUM;
+        for ($id = 1; $id < $limit; $id++) {
+            check($publish(0x34, $id)[0] === 200, 'A QoS 2 packet did not fit in the receive window.');
+        }
+        check($publish(0x32, $limit)[0] === 200, 'QoS 1 must be accepted in the last free slot.');
+        $packetId = pack('n', $limit);
+        $ack = Packet::frame(0x40, $packetId) . "\xc0\0";
+        check(Transport::request($worker, '/send', $ack)[0] === 204 && readPacket($peer) === [0x40, $packetId]
+            && readPacket($peer) === [0xc0, ''], 'The worker must send the PUBACK and the following control frame in order.');
+        check($publish(0x34, $limit + 1)[0] === 200, 'A PUBACK must free a slot for QoS 2.');
+        check($publish(0x3c, $limit + 1)[0] === 200, 'A repeated QoS 2 Packet Identifier must not consume another slot.');
+        check($publish(0x30, 0)[0] === 200, 'QoS 0 must remain outside the receive window.');
+        check($publish(0x32, $limit + 2) === [502, 'receive-maximum'], 'A QoS 1 packet must not bypass the full QoS 2 receive window.');
+    } finally {
+        if ($worker !== null) {
+            try {
+                Transport::request($worker, '/stop');
+            } catch (RuntimeException) {
+                // The worker may close its listener before the final response reaches the test.
+            }
+        }
+        if (is_resource($peer)) {
+            fclose($peer);
+        }
+        fclose($listener);
+    }
+}
+
 function checkMqtt5Protocol(): void
 {
     $session = new Session([

@@ -19,6 +19,8 @@ Bestätigt der Broker die fortgesetzte Sitzung, bleiben die bestehenden Abonneme
 
 Der Klient hält den Sitzungszustand im Arbeitsspeicher von Symcon und offene MQTT-Pakete vorübergehend im lokalen Symcon-Cache. Nach einem Neustart von Symcon, einem Gateway-Wechsel oder dem Anwenden der Instanzkonfiguration beginnt eine neue Sitzung. Die Broker-Einstellungen können die Sitzungslaufzeit und die Menge wartender Nachrichten begrenzen.
 
+Der Klient kündigt für jede TCP/TLS-Verbindung ein gemeinsames Empfangsfenster für acht offene QoS‑1- und QoS‑2-Veröffentlichungen an. Gesendete Abschlussbestätigungen geben Plätze frei. Bei einer Sitzungsfortsetzung startet das Fenster der neuen Verbindung leer. Offene QoS‑2-Vorgänge der bisherigen Sitzung können weiterhin abgeschlossen werden.
+
 ### Offline-Nachricht bei einem Verbindungsabbruch
 
 Aktiviere unter **Last Will** die Offline-Nachricht. Lege ihr Topic, den Inhalt, QoS und Retain fest. **Will Delay in Sekunden** gibt dem Klienten Zeit, dieselbe Sitzung wieder aufzunehmen. Endet die Sitzung früher, kann Mosquitto die Nachricht schon beim Sitzungsende veröffentlichen. Mit einer wirksamen Sitzungsdauer von `0` kann die Nachricht deshalb sofort erscheinen.

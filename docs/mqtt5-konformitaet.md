@@ -1,10 +1,10 @@
 # MQTT‑5-Konformitätsprüfung des Klienten
 
-Stand 02.12.2026 auf `dev` (`1265785`, Library 0.45). Geprüft wurde der MQTT‑5-Klient mit seinem Socket unter Symcon 9.0. Der verwaltete Broker und seine Bridges liegen außerhalb der Bewertung des Klienten. Mosquitto diente als Gegenstelle.
+Erstprüfung am 02.12.2026 auf `dev` (`1265785`, Library 0.45). Die Gegenprobe zum Empfangsfenster lief am selben Tag mit dem lokalen Korrekturstand auf Basis von Library 0.46. Geprüft wurde der MQTT‑5-Klient mit seinem Socket unter Symcon 9.0. Mosquitto diente als Gegenstelle.
 
-Der Konformitätsnachweis bleibt offen. Der Klient setzt sein beworbenes Empfangsfenster bei gemischtem QoS‑1- und QoS‑2-Verkehr unvollständig durch. Bei einer Sitzungsfortsetzung zählt er alte Einträge zum Fenster der neuen Verbindung. Die Prüfbasis ist Abschnitt 7.1.2 mit den zugehörigen Abschnitten der Spezifikation. Anhang B dient als Register der Anforderungsnummern. [OASIS MQTT Version 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
+Die beiden bestätigten Fehler beim Empfangsfenster sind behoben. Die Nachweismatrix nennt die Prüfergebnisse und die verbleibenden Prüfbereiche. Die Prüfbasis ist Abschnitt 7.1.2 mit den zugehörigen Abschnitten der Spezifikation. Anhang B dient als Register der Anforderungsnummern. [OASIS MQTT Version 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
 
-## Bestätigter Befund zum Empfangsfenster
+## Befunde der Erstprüfung zum Empfangsfenster
 
 Der Klient meldet in CONNECT ein Receive Maximum von acht. Die unabhängige TCP-Gegenstelle sendete acht QoS‑2-PUBLISH mit verschiedenen Paketkennungen. Symcon antwortete jeweils mit PUBREC. Die Gegenstelle hielt PUBREL zurück, sodass alle acht Plätze belegt blieben. Zwei getrennte Verbindungen lieferten diese Ergebnisse.
 
@@ -13,11 +13,19 @@ Der Klient meldet in CONNECT ein Receive Maximum von acht. Die unabhängige TCP-
 | QoS 2 | Der Socket sendet `E0 01 93` und schließt die Verbindung. | Erwartete Reaktion bei überschrittenem Receive Maximum. |
 | QoS 1 | Symcon liefert die Nachricht aus und der Socket sendet `40 02 00 09` (PUBACK für Kennung 9). | Bestätigte Abweichung. Das Empfangsfenster gilt gemeinsam für QoS 1 und 2. Die erwartete Reaktion ist `DISCONNECT 0x93`. |
 
-Die direkte Session-Prüfung reproduzierte beide Ergebnisse. Die Empfangsprüfung steht ausschließlich im QoS‑2-Zweig von `incomingPublish()`. [Session.php](../Mqtt5Client/Session.php)
+Die direkte Session-Prüfung reproduzierte beide Ergebnisse. Die Empfangsprüfung stand zu diesem Zeitpunkt ausschließlich im QoS‑2-Zweig von `incomingPublish()`.
 
 In einer weiteren Gegenprobe hielt der Broker die Sitzung für 60 Sekunden vor. Nach acht PUBREC und einem TCP-Abbruch bestätigte er die fortgesetzte Sitzung mit `Session Present`. Bereits das erste neue QoS‑2-PUBLISH mit Kennung 9 löste `DISCONNECT 0x93` aus. Die acht alten QoS‑2-Vorgänge gehören weiterhin zur Sitzung. Das Empfangsfenster beginnt bei jeder TCP-Verbindung neu. [OASIS MQTT 5, Abschnitte 3.1.2.11.3, 3.3.4 und 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
 
-Für die Korrektur sind die Belegung pro Verbindung und der fortgesetzte QoS‑2-Zustand getrennt zu führen. Die Gegenprobe erfasst danach Überbelegung mit beiden QoS-Stufen, wiederholte Paketkennungen, frei gewordene Plätze nach PUBACK oder PUBCOMP und das neue Fenster nach dem Wiederverbinden.
+## Gegenprobe zum korrigierten Empfangsfenster
+
+Der Transport erfasst die Paketkennungen für QoS 1 und 2 pro TCP/TLS-Verbindung. Er gibt Plätze nach erfolgreichem Schreiben der Abschlussbestätigung frei. Der Splitter hält die offenen QoS‑2-Vorgänge der MQTT-Sitzung vor. [receive_window.go](../Mqtt5Socket/worker/receive_window.go) · [Session.php](../Mqtt5Client/Session.php)
+
+- Auf derselben Verbindung blieb QoS 0 bei acht offenen QoS‑2-Vorgängen zustellbar. Das neunte Paket mit QoS 1 wurde vor der Zustellung mit `DISCONNECT 0x93` abgewiesen.
+- Nach `Session Present` nahm der Client trotz acht offenen QoS‑2-Vorgängen der vorherigen Verbindung alle acht neuen QoS‑2-Pakete an. Ein doppeltes PUBLISH mit bereits belegter Paketkennung verbrauchte keinen weiteren Platz.
+- Ein PUBREL für ein Paket der alten Verbindung stellte die gepufferten Nutzdaten zu. Ein PUBREL für ein aktuelles Paket führte zu PUBCOMP und gab einen Platz frei. Danach ließ PUBACK erneut einen Platz frei. Bei erneuter Überschreitung mit QoS 2 antwortete der Socket mit `0x93`.
+- Die Go- und PHP-Transporttests prüfen zusätzlich die gemeinsame Belegung durch unbestätigtes QoS 1 und 2, die Übertragung einer Bestätigung in einem Paketstapel und den Erhalt der Belegung nach einem nur teilweise geschriebenen PUBACK.
+- Die Windows-Gesamtsuite mit Mosquitto 2.1.4 und die TLS-Gegenprobe unter Symcon 9.0 bestanden mit dem korrigierten Transport.
 
 ## Nachweismatrix für das TCP/TLS-Profil
 
@@ -33,7 +41,7 @@ Anforderungsnummern in der Tabelle verwenden das Präfix `MQTT-`. Eine Paketfolg
 | Paket-ID, PUBLISH-Format, Eigenschaften und QoS 0/1/2. 2.2.1-3, 2.2.1-5, 3.3.1-1–4, 3.3.2-1–2, 3.3.2-13–14, 3.3.2-19, 3.3.4-1, 3.3.4-6, 3.4.2-1, 3.5.2-1, 3.6.1-1, 3.6.2-1, 3.7.2-1, 4.3.1-1, 4.3.2-1–5, 4.3.3-1–8, 4.3.3-10–13, 4.5.0-2 | `nextIdentifier()`, `publish()`, `incomingPublish()`, `acknowledge()` und `releaseMessage()`. Mosquitto stellte in der VM Retain-Nachrichten aller drei QoS mit Nutzdaten bis 900 KiB bytegenau zu. PHP-Tests prüfen Grundcodes, Packet-ID und binäre Eigenschaften. Die TCP-Gegenstelle bestätigte den Wechsel von PUBLISH zu PUBREL und die Fortsetzung eingehender und ausgehender Abläufe. | Bestanden für die geprüften Fälle. Das Empfangsfenster wird in einer eigenen Zeile bewertet. |
 | Wiederholung und Reihenfolge. 4.4.0-1–2, 4.6.0-1–4 | `replay()` erhält Paketkennungen. Der TCP-Peer beobachtete das erneut gesendete QoS‑1-PUBLISH mit DUP und QoS‑2-PUBREL in PUBREC-Empfangsreihenfolge trotz doppeltem PUBREC. PHP-Tests prüfen abgelehnte Veröffentlichungen, reduziertes Empfangsfenster beim Senden und Wiederholung ohne neue Kennungen. | Bestanden für die geprüften Fälle. |
 | SUBSCRIBE, UNSUBSCRIBE, Bestätigungen und Topics. 3.8.1-1, 3.8.3-1–2, 3.8.3-4, 3.10.1-1, 3.10.3-1–2, 4.7.0-1, 4.7.1-1–2, 4.7.3-1–3, 4.8.2-1–2 | `Packet::isTopic()`, `subscribe()`, `unsubscribe()`, `subscriptionRestriction()` und `subscriptionResult()`. Der Peer sah nur den erlaubten exakten Filter. PHP-Tests prüfen Skriptabos sowie gültige und ungültige SUBACK/UNSUBACK. Die Quellprüfung bestätigt, dass Shared-Abos mit No Local abgelehnt werden. | Bestanden für die geprüften Fälle. |
-| Sende- und Empfangsfenster. 3.3.4-7–9 und 4.9.0-1–3 | `Session::publish()` und `replay()` begrenzen ausgehende Veröffentlichungen. Der unabhängige Peer prüfte das neunte Paket auf derselben Verbindung sowie das erste neue Paket nach Wiederaufnahme derselben Sitzung. | **Zwei Abweichungen im Empfangspfad.** Zusätzliches QoS 1 umgeht das Limit. Offene QoS‑2-Vorgänge der alten Verbindung können das neue Fenster blockieren. |
+| Sende- und Empfangsfenster. 3.3.4-7–9 und 4.9.0-1–3 | `Session::publish()` und `replay()` begrenzen ausgehende Veröffentlichungen. Die Gegenprobe unter Symcon 9.0 deckt die gemeinsame Empfangsgrenze und das neue Fenster nach der Sitzungsfortsetzung ab. | Beide Abweichungen aus der Erstprüfung sind behoben und erneut geprüft. |
 | Trennen, Fehlerursachen und geordneter Transport. 3.14.1-1, 3.14.2-1, 3.14.4-1–2, 4.2.0-1, 4.13.2-1 | Socket und Transportprozess verwenden einen geordneten TCP/TLS-Bytestrom. Der Peer beobachtete `DISCONNECT 0x82` für einen ungültigen SUBACK und `0x81` für eine ungültige Länge, jeweils mit anschließendem Verbindungsende. Wiederverbindung und erneutes Abonnieren liefen durch. | Bestanden für die geprüften Fälle. |
 
 ## Erweiterungen und verbleibende Prüfbereiche

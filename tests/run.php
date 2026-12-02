@@ -255,6 +255,7 @@ checkMqtt5PersistentSession($root . '/Mqtt5Client', $library['id']);
 if ((PHP_OS_FAMILY === 'Windows' && strtolower(php_uname('m')) === 'amd64')
     || (PHP_OS_FAMILY === 'Linux' && in_array(strtolower(php_uname('m')), ['x86_64', 'aarch64', 'arm64', 'armv7l', 'armv8l'], true))) {
     checkMqtt5Transport();
+    checkMqtt5ReceiveWindowTransport();
 }
 IPS\Kernel::reset();
 IPS\ModuleLoader::loadSingleModule($modulePath, $library['id']);

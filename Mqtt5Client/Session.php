@@ -202,9 +202,6 @@ final class Session
         [$id, $message] = self::readPublication($header, $packet);
         $qos = $message['QoS'];
         if ($qos === 2) {
-            if (!isset($this->state['incoming'][$id]) && count($this->state['incoming']) >= Packet::RECEIVE_MAXIMUM) {
-                throw new ProtocolError('Too many MQTT messages are awaiting confirmation.', 0x93);
-            }
             $duplicate = isset($this->state['incoming'][$id]);
             $reply = $this->outgoing(0x50, pack('n', $id));
             $this->state['incoming'][$id] = true;

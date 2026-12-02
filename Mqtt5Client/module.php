@@ -453,10 +453,11 @@ class MQTT5Client extends IPSModuleStrict
                     return ['Buffer' => bin2hex($packet)];
                 }
                 if ($event === 'FrameError') {
-                    if (($data['Reason'] ?? 0) === 0x95) {
-                        throw new ProtocolError('The MQTT packet exceeds the client limit of 1 MiB.', 0x95);
-                    }
-                    throw new ProtocolError('The broker sent an invalid MQTT length.', 0x81);
+                    throw match ($data['Reason'] ?? 0) {
+                        0x93    => new ProtocolError('Too many MQTT messages are awaiting confirmation.', 0x93),
+                        0x95    => new ProtocolError('The MQTT packet exceeds the client limit of 1 MiB.', 0x95),
+                        default => new ProtocolError('The broker sent an invalid MQTT length.', 0x81)
+                    };
                 }
                 if ($event === 'Frame' || $event === 'Deliver') {
                     $response = $this->receiveFrame($session, $data['Buffer'] ?? null, $event === 'Deliver', $message);
