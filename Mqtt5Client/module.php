@@ -27,6 +27,7 @@ class MQTT5Client extends IPSModuleStrict
     private const PUBLISH_RESULT_LIFETIME = 300;
     private const PUBLISH_RESULT_LIMIT = 512;
     private const ZIGBEE_BRIDGE_LIMIT = 256;
+    private const SESSION_EXPIRY_NEVER = 4294967295;
 
     public function Create(): void
     {
@@ -342,7 +343,7 @@ class MQTT5Client extends IPSModuleStrict
             if ($confirmation !== null) {
                 $session->state['outgoing'][$id]['confirmation'] = $confirmation;
             }
-            if ($id !== 0 && $this->ReadPropertyInteger('SessionExpiryInterval') > 0) {
+            if ($id !== 0 && $session->state['expiry'] > 0) {
                 if (strlen($packet) > DataFlow::SEND_LIMIT) {
                     throw new RuntimeException('The MQTT transport did not accept the packet.');
                 }
@@ -561,7 +562,7 @@ class MQTT5Client extends IPSModuleStrict
         }
         $message = $event['message'] ?? null;
         $response = [];
-        $persistent = $this->ReadPropertyInteger('SessionExpiryInterval') > 0;
+        $persistent = $session->state['cacheIncoming'] ?? $session->state['expiry'] > 0;
         if (isset($event['hold'])) {
             if ($persistent) {
                 if (!$event['duplicate']) {
@@ -617,6 +618,16 @@ class MQTT5Client extends IPSModuleStrict
 
     private function establish(Session $session, bool $resumed): string
     {
+        $expiry = $session->state['limits']['SessionExpiryInterval'] ?? $this->ReadPropertyInteger('SessionExpiryInterval');
+        // Auf 32-Bit-PHP können MQTT-Intervalle oberhalb PHP_INT_MAX negativ sein.
+        if ($expiry < 0) {
+            $expiry += self::SESSION_EXPIRY_NEVER + 1;
+        }
+        if ($expiry > 0) {
+            $this->frames()->prepare();
+        }
+        // Bereits gespeicherte eingehende Pakete bleiben bei einer fortgesetzten Sitzung auch mit neuem Ablaufwert null im Cache.
+        $session->state['cacheIncoming'] = $expiry > 0 || ($resumed && $session->state['expiry'] > 0);
         $subscribing = $session->state['subscribe'] !== [] || ($session->state['runtimeOperations'] ?? []) !== [];
         $removing = array_merge(...array_values($session->state['unsubscribe'] ?? []));
         if ($resumed) {
@@ -637,8 +648,7 @@ class MQTT5Client extends IPSModuleStrict
         $session->state['unsubscribe'] = [];
         $session->state['runtimeOperations'] = [];
         $session->state['closedAt'] = 0;
-        $requested = $this->ReadPropertyInteger('SessionExpiryInterval');
-        $session->state['expiry'] = $requested > 0 ? ($session->state['limits']['SessionExpiryInterval'] ?? $requested) : 0;
+        $session->state['expiry'] = $expiry;
         $this->saveSession($session, '');
         $this->report('Connected to the broker via MQTT 5.', IS_ACTIVE);
         $runtime = json_decode($this->GetBuffer('RuntimeSubscriptions'), true) ?? [];
@@ -653,12 +663,10 @@ class MQTT5Client extends IPSModuleStrict
     private function replay(Session $session, string $reply): string
     {
         $publications = $session->state['outgoing'];
-        $sent = array_filter($publications, static fn (array $publication): bool => $publication['since'] > 0);
-        $quota = ($session->state['limits']['ReceiveMaximum'] ?? 65535) - count($sent);
-        foreach ($publications as $id => $publication) {
-            if ($publication['since'] !== 0) {
-                continue;
-            }
+        $pending = array_filter($publications, static fn (array $publication): bool => $publication['since'] === 0);
+        $releases = array_filter($pending, static fn (array $publication): bool => $publication['expected'] === 'PUBCOMP');
+        $quota = ($session->state['limits']['ReceiveMaximum'] ?? 65535) - (count($publications) - count($pending));
+        foreach ($releases + $pending as $id => $publication) {
             $release = $publication['expected'] === 'PUBCOMP';
             if (!$release && $quota <= 0) {
                 continue;
@@ -878,7 +886,7 @@ class MQTT5Client extends IPSModuleStrict
     private function sessionExpired(Session $session): bool
     {
         $closedAt = $session->state['closedAt'] ?? 0;
-        return $closedAt > 0 && microtime(true) - $closedAt >= $session->state['expiry'];
+        return $closedAt > 0 && $session->state['expiry'] < self::SESSION_EXPIRY_NEVER && microtime(true) - $closedAt >= $session->state['expiry'];
     }
 
     private function suspend(Session $session, string $phase): void

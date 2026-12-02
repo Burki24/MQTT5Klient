@@ -477,7 +477,7 @@ function checkMqtt5PersistentSession(string $modulePath, string $libraryId): voi
     $resend = $transport('Frame', 'second', "\x20\x06\x01\x00\x03\x21\x00\x01");
     $original = hex2bin($sent[0]['Buffer']);
     $original[0] = "\x3a";
-    check($resend === $original . "\x62\x02\x00\x03", 'A resumed session must replay the original QoS 1 PUBLISH and QoS 2 PUBREL, honoring a reduced Receive Maximum.');
+    check($resend === "\x62\x02\x00\x03" . $original, 'A resumed session must replay the pending PUBREL before the original QoS 1 PUBLISH, honoring a reduced Receive Maximum.');
     check($transport('Frame', 'second', "\x40\x02\x00\x02") === '', 'The reduced receive window must hold the next PUBLISH until credit becomes available.');
     $original = hex2bin($sent[2]['Buffer']);
     $original[0] = "\x3c";
@@ -541,14 +541,17 @@ function checkMqtt5PersistentSession(string $modulePath, string $libraryId): voi
     for ($index = 0; $index < 2; $index++) {
         $id = $client->Publish('fixture/replay', 'pending release', 2, false, '{}');
         $releaseIds[] = pack('n', $id);
-        $transport('Frame', 'ninth', Packet::frame(0x50, pack('n', $id)), 10002);
+    }
+    $receiptOrder = array_reverse($releaseIds);
+    foreach ([...$receiptOrder, $receiptOrder[0]] as $id) {
+        check($transport('Frame', 'ninth', Packet::frame(0x50, $id), 10002) === "\x62\x02" . $id, 'PUBREL must answer each PUBREC with the same packet ID.');
     }
     $transport('Close', 'ninth', '', 10002);
     $transport('Open', 'tenth', '', 10002);
     $smallLimit = "\x20\x08\x01\0\x05\x27\0\0\0\x04";
     check(
-        $transport('Frame', 'tenth', $smallLimit, 10002) === "\x62\x02" . implode("\x62\x02", $releaseIds),
-        'The Maximum Packet Size must be applied per MQTT packet, not to the total replay buffer.'
+        $transport('Frame', 'tenth', $smallLimit, 10002) === "\x62\x02" . implode("\x62\x02", $receiptOrder),
+        'Each replayed PUBREL must fit the packet limit and retain the original PUBREC order after a duplicate.'
     );
     $transport('Close', 'tenth', '', 10002);
     $transport('Open', 'eleventh', '', 10002);
@@ -563,6 +566,32 @@ function checkMqtt5PersistentSession(string $modulePath, string $libraryId): voi
         'A resumed publication exceeding the new limit must stay off the wire.'
     );
     check($client->GetPublishStatus($tooLarge)['Status'] === 'aborted', 'A publication that cannot resume must report its abort.');
+
+    IPS_SetProperty($instance, 'SessionExpiryInterval', 0);
+    $client->ApplyChanges();
+    $transport('Open', 'broker-keeps');
+    $transport('Frame', 'broker-keeps', "\x20\x08\x00\x00\x05\x11\xff\xff\xff\xff");
+    $transport('Frame', 'broker-keeps', "\x90\x04\x00\x01\x00\x02");
+    $outgoing = $client->PublishTracked('fixture/send', 'broker-selected lifetime', 1, false, '{}');
+    $sent = hex2bin($client->outbound[array_key_last($client->outbound)]['Buffer']);
+    $sent[0] = "\x3a";
+    check($transport('Frame', 'broker-keeps', $inbound) === "\x50\x02\x00\x0f", 'The broker-negotiated session must accept incoming QoS 2 using the session cache.');
+    $transport('Close', 'broker-keeps');
+    check($client->GetPublishStatus($outgoing)['Status'] === 'pending', 'A positive broker expiry must preserve outgoing QoS even when the configuration requested zero.');
+    $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+    check($state['expiry'] == 4294967295, 'The full unsigned session expiry must mean no expiry.');
+    check(str_contains($transport('Open', 'broker-resumes'), "\x00\x04MQTT\x05\x00"), 'The client must request the session that the broker kept.');
+    check($transport('Frame', 'broker-resumes', "\x20\x03\x01\x00\x00") === $sent, 'A resumed session must replay the original publication with DUP.');
+    $notificationsBefore = count($client->notifications);
+    check(
+        $transport('Frame', 'broker-resumes', "\x62\x02\x00\x0f") === "\x70\x02\x00\x0f"
+        && count($client->notifications) === $notificationsBefore + 2
+        && hex2bin($client->notifications[$notificationsBefore]['PayloadHex']) === $payload,
+        'When the resumed connection falls back to expiry zero, previously cached incoming QoS 2 must still be delivered.'
+    );
+    $transport('Close', 'broker-resumes');
+    check($client->GetPublishStatus($outgoing)['Status'] === 'aborted', 'An omitted CONNACK expiry must use the current CONNECT request of zero.');
+    check(str_contains($transport('Open', 'broker-cleared'), "\x00\x04MQTT\x05\x02"), 'The next connection must start clean after expiry zero.');
     $client->Destroy();
 }
 

@@ -23,7 +23,7 @@
             "Client private key file (optional)": "Private Schlüsseldatei des Klienten (optional)",
             "Private key password (optional)": "Passwort für den privaten Schlüssel (optional)",
             "Client ID (empty for automatic)": "Client-ID (leer für automatische Vergabe)",
-            "Session expiry in seconds (0 = new session each time)": "Sitzungsdauer nach Trennung in Sekunden (0 = jedes Mal neu)",
+            "Requested session expiry in seconds": "Gewünschte Sitzungsdauer nach Trennung in Sekunden",
             "Enter an MQTT session expiry interval between 0 and 2147483647 seconds.": "Bitte eine Sitzungsdauer von 0 bis 2147483647 Sekunden eingeben.",
             "Username": "Benutzername",
             "Password": "Passwort",

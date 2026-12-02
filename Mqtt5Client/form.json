@@ -17,7 +17,7 @@
         {
             "type": "NumberSpinner",
             "name": "SessionExpiryInterval",
-            "caption": "Session expiry in seconds (0 = new session each time)",
+            "caption": "Requested session expiry in seconds",
             "minimum": 0,
             "maximum": 2147483647
         },

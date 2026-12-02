@@ -48,6 +48,8 @@ Dieser Fahrplan ist die verbindliche Grundlage für die Weiterentwicklung des MQ
 
 Schritt 1 ist umgesetzt. Die Prüfung deckt `[MQTT-3.2.2-15]` aus Abschnitt 3.2.2.3.6 ab. Die lokale Windows-Testgruppe mit Mosquitto 2.1.4 prüft unter anderem die Paketgrenzen für QoS-Bestätigungen, Keepalive und Sitzungsfortsetzung. In einer isolierten Windows-Instanz mit Symcon 9.0 lieferte der Klient ein vier Byte großes PUBACK bei einem Limit von vier Byte aus und hielt ein fünf Byte großes PUBCOMP zurück. Beim Deaktivieren des Klienten wurde `DISCONNECT` bei zwei Byte gesendet. Bei einem Limit von einem Byte wurde der Socket ohne MQTT-Paket geschlossen.
 
+Schritt 2 ist umgesetzt. Die Prüfungen decken den Vorrang des Ablaufwerts aus CONNACK nach Abschnitt 3.2.2.3.2 und die PUBREL-Reihenfolge nach `[MQTT-4.6.0-4]` ab. In der isolierten Windows-Instanz mit Symcon 9.0 setzte der Klient eine vom Broker für 60 Sekunden vorgehaltene Sitzung trotz lokalem Wert `0` fort. Bei umgekehrt empfangenen und doppelt gesendeten PUBREC wiederholte er die PUBREL in der ursprünglichen Empfangsreihenfolge und mit denselben Paketkennungen. Ein aus der alten Verbindung zwischengespeichertes QoS‑2-Paket wurde zugestellt, obwohl das zweite CONNACK ohne Ablaufwert wieder den lokal angeforderten Wert `0` wirksam machte.
+
 ## Entwicklung und Prüfung
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.

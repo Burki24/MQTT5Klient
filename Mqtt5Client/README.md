@@ -11,15 +11,15 @@ Der MQTT‑5-Klient sendet und empfängt Nachrichten in Symcon ab 9.0. Die Insta
 
 ### Sitzungen nach Verbindungsabbrüchen fortsetzen
 
-Bei **Sitzungsdauer nach Trennung** steht standardmäßig `0`. Der Klient startet dann beim Wiederverbinden eine neue Sitzung und abonniert die Filter erneut. Trage beispielsweise `60` Sekunden ein, damit der Broker die Sitzung für eine kurze Unterbrechung vorhalten kann. Verwende für jede gleichzeitig genutzte Klienteninstanz eine eigene Client-ID.
+Unter **Gewünschte Sitzungsdauer nach Trennung in Sekunden** steht standardmäßig `0`. Damit fordert der Klient an, die Sitzung beim Trennen zu beenden. Beim Wiederverbinden abonniert er dann neu. Trage beispielsweise `60` Sekunden ein, um eine Sitzung über eine kurze Unterbrechung hinweg fortsetzen zu können. Kündigt der Broker beim Verbindungsaufbau eine eigene Sitzungsdauer an, gilt sein Wert auch bei lokal eingestellter `0`. Verwende für jede gleichzeitig genutzte Klienteninstanz eine eigene Client-ID.
 
-Bestätigt der Broker die fortgesetzte Sitzung, bleiben die bestehenden Abonnements aktiv und der Klient führt offene QoS‑1- und QoS‑2-Sendungen mit ihrer bisherigen Referenz fort. Der Broker kann während der Unterbrechung wartende Nachrichten zustellen. Der Klient nimmt neue Sendeaufträge entgegen, sobald er die noch zu wiederholenden Pakete übertragen hat. Ist die Sitzung abgelaufen oder hat der Broker sie verloren, abonniert der Klient neu und setzt offene Sendungen der alten Sitzung auf `aborted`.
+Bestätigt der Broker die fortgesetzte Sitzung, bleiben die bestehenden Abonnements aktiv und der Klient führt offene QoS‑1- und QoS‑2-Sendungen mit ihrer bisherigen Referenz fort. Offene QoS‑2-Freigaben wiederholt er mit denselben Paketkennungen in der Reihenfolge der zugehörigen Broker-Bestätigungen (`PUBREC`). Der Broker kann während der Unterbrechung wartende Nachrichten zustellen. Der Klient nimmt neue Sendeaufträge entgegen, sobald er die noch zu wiederholenden Pakete übertragen hat. Ist die Sitzung abgelaufen oder hat der Broker sie verloren, abonniert der Klient neu und setzt offene Sendungen der alten Sitzung auf `aborted`.
 
 Der Klient hält den Sitzungszustand im Arbeitsspeicher von Symcon und offene MQTT-Pakete vorübergehend im lokalen Symcon-Cache. Nach einem Neustart von Symcon, einem Gateway-Wechsel oder dem Anwenden der Instanzkonfiguration beginnt eine neue Sitzung. Die Broker-Einstellungen können die Sitzungslaufzeit und die Menge wartender Nachrichten begrenzen.
 
 ### Offline-Nachricht bei einem Verbindungsabbruch
 
-Aktiviere unter **Last Will** die Offline-Nachricht. Lege ihr Topic, den Inhalt, QoS und Retain fest. **Will Delay in Sekunden** gibt dem Klienten Zeit, dieselbe Sitzung wieder aufzunehmen. Endet die Sitzung früher, kann Mosquitto die Nachricht schon beim Sitzungsende veröffentlichen. Mit einer Sitzungsdauer von `0` kann die Nachricht deshalb sofort erscheinen.
+Aktiviere unter **Last Will** die Offline-Nachricht. Lege ihr Topic, den Inhalt, QoS und Retain fest. **Will Delay in Sekunden** gibt dem Klienten Zeit, dieselbe Sitzung wieder aufzunehmen. Endet die Sitzung früher, kann Mosquitto die Nachricht schon beim Sitzungsende veröffentlichen. Mit einer wirksamen Sitzungsdauer von `0` kann die Nachricht deshalb sofort erscheinen.
 
 Beim geordneten Trennen, etwa beim Deaktivieren des Sockets, sendet der Klient ein reguläres MQTT-DISCONNECT. Der Broker verwirft den Last Will dieser Verbindung. [MQTT-5-Spezifikation](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
 

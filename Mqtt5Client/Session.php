@@ -191,7 +191,14 @@ final class Session
         $publication = $this->state['outgoing'][$id] ?? [];
         $expected = $publication['expected'] ?? '';
         if ($type === 'PUBREC' && $reason < 0x80 && in_array($expected, ['PUBREC', 'PUBCOMP'], true)) {
+            if ($expected === 'PUBCOMP' && $publication['since'] === 0) {
+                return [];
+            }
             $reply = $this->outgoing(0x62, pack('n', $id));
+            if ($expected === 'PUBREC') {
+                // Die Wiedergabe folgt der Reihenfolge der ersten erfolgreichen PUBREC.
+                unset($this->state['outgoing'][$id]);
+            }
             $publication['expected'] = 'PUBCOMP';
             $publication['since'] = time();
             $publication['receivedReason'] ??= $reason;
