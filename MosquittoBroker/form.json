@@ -79,8 +79,15 @@
         },
         {
             "type": "ExpansionPanel",
+            "name": "TopicAclPanel",
             "caption": "MQTT topic permissions",
             "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "UseAdoptedTopicAcl",
+                    "caption": "Use the adopted ACL",
+                    "visible": false
+                },
                 {
                     "type": "CheckBox",
                     "name": "UseTopicAcl",
@@ -94,6 +101,25 @@
                     "add": true,
                     "delete": true,
                     "columns": [
+                        {
+                            "caption": "Rule type",
+                            "name": "Kind",
+                            "width": "140px",
+                            "add": "topic",
+                            "edit": {
+                                "type": "Select",
+                                "options": [
+                                    {
+                                        "caption": "Topic rule",
+                                        "value": "topic"
+                                    },
+                                    {
+                                        "caption": "Global pattern",
+                                        "value": "pattern"
+                                    }
+                                ]
+                            }
+                        },
                         {
                             "caption": "Username",
                             "name": "User",
@@ -140,6 +166,51 @@
                             }
                         }
                     ]
+                },
+                {
+                    "type": "PopupButton",
+                    "caption": "Import ACL file",
+                    "popup": {
+                        "caption": "Import ACL file",
+                        "items": [
+                            {
+                                "type": "Label",
+                                "caption": "Import replaces the saved topic rules. Apply or discard any other edits first."
+                            },
+                            {
+                                "type": "ValidationTextBox",
+                                "name": "TopicAclPath",
+                                "caption": "Absolute ACL file path on the Symcon host"
+                            }
+                        ],
+                        "buttons": [
+                            {
+                                "caption": "Import ACL file",
+                                "onClick": "IPS_RequestAction($id, 'ImportTopicAcl', $TopicAclPath);"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "type": "PopupButton",
+                    "name": "EditAdoptedTopicAclButton",
+                    "caption": "Edit adopted ACL",
+                    "visible": false,
+                    "popup": {
+                        "caption": "Edit adopted ACL",
+                        "items": [
+                            {
+                                "type": "Label",
+                                "caption": "This copies the adopted ACL into the editable list and replaces the saved topic rules."
+                            }
+                        ],
+                        "buttons": [
+                            {
+                                "caption": "Copy rules for editing",
+                                "onClick": "IPS_RequestAction($id, 'EditAdoptedTopicAcl', 0);"
+                            }
+                        ]
+                    }
                 }
             ]
         },

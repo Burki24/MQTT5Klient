@@ -93,7 +93,17 @@ Läuft auf dem Raspberry Pi oder unter SymOS nach einem Bibliotheksupdate noch e
 
 ### Topic-Rechte für MQTT-Konten
 
-Aktiviere **Topic-Rechte für MQTT-Konten anwenden** und trage Benutzername, Topic-Filter und Berechtigung ein. Du kannst Lesen, Schreiben, Lesen und Schreiben oder Verweigern wählen. Wenn die Rechte aktiv sind, brauchen Konten passende Freigaben für ihren Zugriff. Ein passendes Verbot hat Vorrang. Übernimm die Einstellungen und wähle **Starten / Konfiguration anwenden**. [Mosquitto-Konfiguration](https://mosquitto.org/man/mosquitto-conf-5.html)
+Aktiviere **Topic-Rechte für MQTT-Konten anwenden** und trage Benutzername, Topic-Filter und Berechtigung ein. Du kannst Lesen, Schreiben, Lesen und Schreiben oder Verweigern wählen. Lasse den Benutzernamen für eine Regel für anonyme Clients leer. Ein **globales Muster** gilt für alle Clients. Darin steht `%u` für den MQTT-Benutzernamen und `%c` für die Client-ID. Anonymer Zugriff ist auf den lokalen Broker ohne eingerichtete Anmeldung begrenzt. Wenn die Rechte aktiv sind, brauchen Clients passende Freigaben. Ein passendes Verbot hat Vorrang. Übernimm die Einstellungen und wähle **Starten / Konfiguration anwenden**. [Mosquitto-Konfiguration](https://mosquitto.org/man/mosquitto-conf-5.html)
+
+#### Vorhandene ACL-Datei importieren
+
+1. Öffne in der Broker-Instanz **MQTT-Topic-Rechte** und wähle **ACL-Datei importieren**. Gib den absoluten Dateipfad auf dem Symcon-System ein. Unterstützt werden Mosquitto-ACL-Dateien im UTF‑8-Format mit `user`-, `topic`- und `pattern`-Einträgen bis 256 KiB.
+2. Der Import ersetzt die gespeicherten Topic-Regeln und aktiviert die Liste. Prüfe die Regeln in der Konsole und klicke auf **Starten / Konfiguration anwenden**, damit der laufende Broker sie verwendet. Bei einer fehlerhaften Regel zeigt die Konsole die Zeilennummer. Die gespeicherten Regeln bleiben in diesem Fall erhalten.
+3. Die importierten Regeln und die erzeugte ACL-Datei sind Teil des Symcon-Vollbackups. Die Quelldatei kannst du danach unabhängig von Symcon verwalten.
+
+Bei der [Übernahme eines vorhandenen lokalen Brokers](#listener-und-bridges-bei-der-übernahme) liest Symcon eine für den gesamten Broker konfigurierte `acl_file` mit ein. Die Vorschau zeigt die Anzahl der Regeln. Auf dem Raspberry Pi muss die Datei unter `/etc/mosquitto` liegen, unter SymOS im vorbereiteten Quellordner. Windows unterstützt absolute lokale Pfade und Pfade relativ zum Mosquitto-Installationsordner.
+
+Die übernommene ACL gilt ab dem ersten Start. Über **Übernommene ACL bearbeiten** kopierst du die Regeln in die editierbare Liste. Eine aktivierte editierbare Liste hat Vorrang. Schalte **Übernommene ACL verwenden** aus, wenn die übernommene ACL bei deaktivierter Liste ebenfalls entfallen soll.
 
 ## TLS am MQTT-Port
 

@@ -81,6 +81,14 @@ final class SymOsAdoptionSource
             'database'    => $database, 'databaseHash' => self::dataHash($database),
             'credentials' => $credentials, 'credentialsHash' => $credentials === null ? null : self::dataHash($credentials)
         ];
+        if (isset($settings['aclPath'])) {
+            $path = $settings['aclPath'];
+            $absolute = str_starts_with($path, '/') ? $path : "$source/$path";
+            if (!str_starts_with($absolute, "$source/")) {
+                throw new RuntimeException('The SymOS broker source is missing or has unsafe permissions.');
+            }
+            $snapshot['acl'] = TopicAcl::snapshot(self::textFile($absolute, $uid, TopicAcl::MAX_BYTES));
+        }
         if (isset($settings['profile'])) {
             $snapshot['profile'] = AdoptionProfile::snapshot($settings['profile'], static function (string $path) use ($source, $uid): string
             {
@@ -102,7 +110,7 @@ final class SymOsAdoptionSource
         $options = [];
         $allowed = [
             'listener', 'protocol', 'allow_anonymous', 'user', 'persistence', 'persistence_location', 'persistence_file',
-            'password_file', 'plugin', 'global_plugin', 'plugin_opt_password_file', 'log_dest'
+            'password_file', 'plugin', 'global_plugin', 'plugin_opt_password_file', 'log_dest', 'acl_file', 'per_listener_settings'
         ];
         foreach (explode("\n", $config) as $line) {
             $line = trim($line);
@@ -144,8 +152,11 @@ final class SymOsAdoptionSource
         if ($credentials === "data/$database" || in_array($credentials, ['mosquitto.conf', 'runtime-arm64'], true)) {
             throw new RuntimeException('The SymOS broker configuration contains options that cannot be imported.');
         }
+        if (($options['per_listener_settings'] ?? 'false') !== 'false') {
+            throw new RuntimeException('Only a broker-wide ACL file can be imported.');
+        }
         return ['port' => (int) $listener[1], 'allowLan' => $allowLan, 'database' => "data/$database", 'credentials' => $credentials]
-            + ($profile === [] ? [] : ['profile' => $profile]);
+            + ($profile === [] ? [] : ['profile' => $profile]) + (isset($options['acl_file']) ? ['aclPath' => $options['acl_file']] : []);
     }
 
     private static function trustedDirectory(string $directory, int $uid): void

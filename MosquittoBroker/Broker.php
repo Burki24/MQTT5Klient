@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Burki24\MosquittoBroker;
 
-use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\Transport;
 use FilesystemIterator;
 use RecursiveDirectoryIterator;
@@ -15,6 +14,7 @@ use Throwable;
 require_once __DIR__ . '/BridgeConfiguration.php';
 require_once __DIR__ . '/TlsConfiguration.php';
 require_once __DIR__ . '/AdoptionProfile.php';
+require_once __DIR__ . '/TopicAcl.php';
 require_once __DIR__ . '/../Mqtt5Client/Packet.php';
 require_once __DIR__ . '/../Mqtt5Socket/Transport.php';
 
@@ -32,7 +32,8 @@ abstract class Broker
         private readonly string $bridgeCredentials = '{}',
         private readonly array $tls = [],
         private readonly ?string $topicRules = null,
-        private readonly bool $useAdoptedProfile = true
+        private readonly bool $useAdoptedProfile = true,
+        private readonly bool $useAdoptedTopicAcl = true
     ) {
     }
 
@@ -304,6 +305,11 @@ abstract class Broker
         return $this->accountNames($this->directory . '/credentials');
     }
 
+    public function adoptedTopicRules(): ?array
+    {
+        return $this->adoptionProfile()['topicRules'] ?? null;
+    }
+
     public function configuration(int $port, bool $allowLan): string
     {
         $this->validatePort($port);
@@ -516,13 +522,16 @@ abstract class Broker
 
     protected function saveAdoptionProfile(#[\SensitiveParameter] array $source): void
     {
-        if (!isset($source['profile'])) {
+        if (!isset($source['profile']) && !isset($source['acl'])) {
             return;
         }
-        if (!$this->useAdoptedProfile) {
+        if (isset($source['profile']) && !$this->useAdoptedProfile) {
             throw new RuntimeException('Enable the imported broker profile before confirming adoption.');
         }
-        $profile = AdoptionProfile::mapTls($source['profile'], function (array $files, bool $bridge): array
+        if (isset($source['acl']) && (!$this->useAdoptedTopicAcl || $this->topicRules !== null)) {
+            throw new RuntimeException('Use the source ACL when adopting a broker with topic permissions.');
+        }
+        $profile = AdoptionProfile::mapTls($source['profile'] ?? ['listeners' => [], 'bridges' => []], function (array $files, bool $bridge): array
         {
             $imported = $this->importTls($files['paths'], $bridge);
             if ($imported !== $files['files']) {
@@ -530,6 +539,9 @@ abstract class Broker
             }
             return $imported;
         });
+        if (isset($source['acl'])) {
+            $profile['topicRules'] = $source['acl']['rules'];
+        }
         $this->writeFile($this->directory . '/' . self::ADOPTED_PROFILE, json_encode($profile, JSON_THROW_ON_ERROR));
     }
 
@@ -871,29 +883,12 @@ abstract class Broker
 
     private function topicAcl(): array
     {
-        if ($this->topicRules === null) {
+        $adopted = $this->topicRules === null && $this->useAdoptedTopicAcl ? $this->adoptedTopicRules() : null;
+        if ($this->topicRules === null && $adopted === null) {
             return ['', ''];
         }
-        $rules = json_decode($this->topicRules, true);
-        if (!is_array($rules) || !array_is_list($rules) || !$this->hasCredentials()) {
-            throw new RuntimeException('Topic permissions require saved MQTT accounts and valid rules.');
-        }
-        $users = [];
-        foreach ($rules as $rule) {
-            $user = $rule['User'] ?? null;
-            $topic = $rule['Topic'] ?? null;
-            $access = $rule['Access'] ?? null;
-            if (!is_string($user) || !self::validAccount($user) || !is_string($topic) || !Packet::isTopic($topic, true)
-                || trim($topic) !== $topic || preg_match('/[\x00-\x1f\x7f]/', $topic) === 1
-                || !in_array($access, ['read', 'write', 'readwrite', 'deny'], true)) {
-                throw new RuntimeException('Topic permissions require saved MQTT accounts and valid rules.');
-            }
-            $users[$user][] = "topic $access $topic\n";
-        }
-        $contents = "# MQTT topic permissions\n";
-        foreach ($users as $user => $entries) {
-            $contents .= "user $user\n" . implode('', $entries);
-        }
+        $rules = $this->topicRules === null ? $adopted : json_decode($this->topicRules, true);
+        $contents = TopicAcl::render($rules);
         return ['acl-' . hash('sha256', $contents) . '.conf', $contents];
     }
 
@@ -912,7 +907,8 @@ abstract class Broker
             return [];
         }
         $profile = json_decode((string) @file_get_contents($path), true);
-        if (!is_array($profile) || !is_array($profile['listeners'] ?? null) || !is_array($profile['bridges'] ?? null)) {
+        if (!is_array($profile) || !is_array($profile['listeners'] ?? null) || !is_array($profile['bridges'] ?? null)
+            || (array_key_exists('topicRules', $profile) && !is_array($profile['topicRules']))) {
             throw new RuntimeException('The imported broker profile could not be read.');
         }
         return $profile;

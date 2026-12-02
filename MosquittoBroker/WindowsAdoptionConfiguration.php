@@ -14,7 +14,7 @@ final class WindowsAdoptionConfiguration
         $options = [];
         $allowed = [
             'listener', 'protocol', 'allow_anonymous', 'persistence', 'persistence_location', 'persistence_file',
-            'plugin', 'global_plugin', 'plugin_opt_password_file', 'log_dest'
+            'plugin', 'global_plugin', 'plugin_opt_password_file', 'log_dest', 'acl_file', 'per_listener_settings'
         ];
         foreach (explode("\n", $configuration) as $line) {
             $line = trim($line, " \t\r");
@@ -45,6 +45,9 @@ final class WindowsAdoptionConfiguration
             || ($plugin !== null && strcasecmp(str_replace('\\', '/', $plugin), $sourceDirectory . '/mosquitto_password_file.dll') !== 0)) {
             throw new RuntimeException('Adoption requires local anonymous access or a standard Mosquitto password file.');
         }
+        if (($options['per_listener_settings'] ?? 'false') !== 'false') {
+            throw new RuntimeException('Only a broker-wide ACL file can be imported.');
+        }
         if (($options['persistence'] ?? null) !== 'true' || !isset($options['persistence_location'])
             || !in_array($options['log_dest'] ?? 'none', ['none', 'stdout', 'stderr'], true)) {
             throw new RuntimeException('Adoption requires standard file persistence and an explicit data directory.');
@@ -54,12 +57,16 @@ final class WindowsAdoptionConfiguration
             throw new RuntimeException('The Windows broker data path is unsupported.');
         }
 
+        $acl = $options['acl_file'] ?? null;
+        if ($acl !== null && preg_match('/\A[A-Za-z]:/', $acl) !== 1) {
+            $acl = $sourceDirectory . '/' . $acl;
+        }
         return [
             'port'        => (int) $listener[1],
             'allowLan'    => $allowLan,
             'database'    => self::absolutePath(rtrim($options['persistence_location'], '\\/') . '/' . $database),
             'credentials' => $credentials === null ? null : self::absolutePath($credentials)
-        ] + ($profile === [] ? [] : ['profile' => $profile]);
+        ] + ($profile === [] ? [] : ['profile' => $profile]) + ($acl === null ? [] : ['aclPath' => self::absolutePath($acl)]);
     }
 
     public static function absolutePath(string $path): string

@@ -36,6 +36,8 @@ Die folgenden Schritte bauen auf der Beta 0.28 auf. Zielversion bleibt Symcon 9.
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.
 
+Für den Stand `9c2c763` bestanden Check Style sowie die Linux-x64- und ARM64-Tests einschließlich SymBox-Stubs. Der Versionsworkflow aktualisierte beim vorherigen Quellcommit auf 0.36. Der Windows-Job scheiterte beim Anwenden einer Bridge-Konfiguration und hinterließ einen Broker-Prozess. Lokal ließ sich derselbe Fehlertyp mit einem erreichbaren Mosquitto reproduzieren. Beim Start über einen 8.3-Kurzpfad meldete `Get-Process.Path` den Kurzpfad, während die Prozesssuche mit dem von `GetFullPath` aufgelösten Langpfad verglich. Auch der temporäre Pfad im GitHub-Job ist abgekürzt. [Windows-Job](https://github.com/Burki24/Symcon_Mosqitto/actions/runs/46862799831/job/143396200836) · [Versionsworkflow](https://github.com/Burki24/Symcon_Mosqitto/actions/runs/46862732138)
+
 Die Übernahme überträgt die Laufzeit und MQTT-Daten in den verwalteten Instanzordner. Sie unterstützt einen [Windows-Dienst](docs/adr/0006-adopt-windows-broker.md), einen [Raspberry-Pi-Paketdienst](docs/adr/0007-adopt-raspberry-pi-broker.md) und eine [portable SymOS-Installation](docs/adr/0008-adopt-symos-broker.md). Danach verwendet die Instanz den bestehenden Wartungsablauf.
 
 Das [Übernahmeprofil](MosquittoBroker/AdoptionProfile.php) prüft unterstützte IPv4-Listener, PEM-Dateien und native Bridges vor dem Wechsel. Der Broker speichert das Profil samt geschützten TLS-Kopien im Instanzordner. Bei Windows und Raspberry Pi stellt das bestehende Rückfallverfahren den vorherigen Dienstzustand wieder her. Für die portable SymOS-Quelle bleibt der ursprüngliche Startweg verfügbar.
@@ -113,6 +115,12 @@ Der automatisierte Test prüfte unveränderte Passwort-Hashes beim Anlegen und L
 In der Windows-VM mit Symcon 9.0 erkannte die Vorschau bei einem Mosquitto-2.1.2-Dienst einen zusätzlichen TLS-Anschluss und eine vorhandene Bridge. Ein belegter Zusatzport löste den Rückfall aus und der vorherige Dienstzustand wurde wiederhergestellt. Nach der erfolgreichen Übernahme und nach dem Update auf Mosquitto 2.1.4 war der zusätzliche TLS-Anschluss mit den ursprünglichen Zugangsdaten erreichbar. Die aktive Konfiguration behielt die Bridge und ihre lokale Client-ID.
 
 Der Restore des Vollbackup-ZIPs in ein leeres Symcon-Datenverzeichnis prüfte das Übernahmeprofil und seine TLS-Dateien per Prüfsumme. Der Broker startete automatisch. Retain-Nachrichten und eine vor der Übernahme zwischengespeicherte QoS-1-Nachricht wurden zugestellt. Der automatisierte Windows-Test prüft auch den Bridge-Verbindungsaufbau und den Start mit dem verwalteten TLS-Schlüssel nach Wegfall der Quelldatei. Für Raspberry Pi und SymOS wurde die erweiterte Konfigurationsprüfung automatisiert. Die Übernahme auf physischer Hardware steht für diese Erweiterung aus.
+
+### Import einer vorhandenen Mosquitto-ACL
+
+Der Dateiimport validiert die gesamte ACL und speichert die Regeln als normal bearbeitbare `TopicRules`. Der laufende Broker übernimmt sie beim Anwenden seiner Konfiguration. Bei der Broker-Übernahme fließt der Hash der Quelldatei in die Vorschauprüfung ein. Die übernommenen Regeln liegen im geschützten Übernahmeprofil und gelten ab dem ersten Start. Eine aktivierte editierbare ACL hat Vorrang. Beide Regelquellen verwenden denselben Renderer und die geschützte ACL-Datei im Instanzordner.
+
+In der Windows-VM mit Symcon 9.0 zeigte die Übernahmevorschau die Zahl der ACL-Regeln. Der Broker wendete die übernommenen Rechte beim ersten Start und nach dem Update von Mosquitto 2.1.2 auf 2.1.4 an. Das Kopieren in die editierbare Liste und der separate Dateiimport funktionierten. Nach dem Anwenden erlaubte das importierte `%u`-Muster dem passenden MQTT-Benutzer das Publizieren.
 
 ### Vollbackup und Wiederherstellung für Modulversion 0.11
 

@@ -627,6 +627,22 @@ function checkBrokerAccounts(int $instance, int $port, string $directory, #[Sens
     ], JSON_THROW_ON_ERROR));
     IPS_SetProperty($instance, 'UseTopicAcl', true);
     IPS_ApplyChanges($instance);
+    $sourceAcl = $directory . '/source-acl.txt';
+    file_put_contents($sourceAcl, "# Source ACL\r\nuser mqtt-test\r\ntopic acl/allowed/#\r\ntopic deny acl/allowed/private\r\n"
+        . "user reader\r\ntopic read acl/allowed/#\r\npattern write acl/personal/%u\r\n");
+    IPS_RequestAction($instance, 'ImportTopicAcl', $sourceAcl);
+    $imported = IPS_GetProperty($instance, 'TopicRules');
+    check(count(json_decode($imported, true, flags: JSON_THROW_ON_ERROR)) === 4, 'The ACL import must populate editable topic and pattern rules.');
+    file_put_contents($sourceAcl, "topic read example\nunknown rule\n");
+    ob_start();
+    try {
+        IPS_RequestAction($instance, 'ImportTopicAcl', $sourceAcl);
+        $problem = (string) ob_get_contents();
+    } finally {
+        ob_end_clean();
+    }
+    check(str_contains($problem, 'line 2') && IPS_GetProperty($instance, 'TopicRules') === $imported, 'A rejected ACL import must identify the line and keep all saved rules.');
+    unlink($sourceAcl);
     IPS_RequestAction($instance, 'Start', 0);
     $configuration = file_get_contents($directory . '/mosquitto.conf');
     check(preg_match('/^certfile (tls-[0-9a-f]{64}\.pem)$/m', $configuration, $cert) === 1
@@ -645,6 +661,12 @@ function checkBrokerAccounts(int $instance, int $port, string $directory, #[Sens
         sendPacket($reader, 0x32, mqttString($topic) . "\0\x02\0denied");
         $ack = readPacket($reader);
         check($ack[0] === 0x40 && ($ack[1][2] ?? '') === "\x87", 'The read-only account must be denied publishing.');
+        sendPacket($reader, 0x32, mqttString('acl/personal/reader') . "\0\x03\0allowed");
+        $ack = readPacket($reader);
+        check($ack[0] === 0x40 && in_array($ack[1][2] ?? "\0", ["\0", "\x10"], true), 'The global %u pattern must permit the matching account to publish.');
+        sendPacket($publisher, 0x32, mqttString('acl/allowed/private') . "\0\x04\0denied");
+        $ack = readPacket($publisher);
+        check($ack[0] === 0x40 && ($ack[1][2] ?? '') === "\x87", 'The imported deny rule must take precedence over a broader grant.');
     } finally {
         fclose($reader);
         fclose($publisher);
@@ -674,13 +696,15 @@ function checkImportedProfile(int $first, int $firstPort, int $second, int $seco
     $profile = \Burki24\MosquittoBroker\AdoptionProfile::snapshot($profile, static fn (string $path): string => $path);
     $parent = IPS\InstanceManager::getInstanceInterface($second);
     $broker = new ReflectionMethod($parent, 'broker')->invoke($parent);
-    new ReflectionMethod($broker, 'saveAdoptionProfile')->invoke($broker, ['profile' => $profile]);
+    $acl = \Burki24\MosquittoBroker\TopicAcl::snapshot("user import-user\ntopic import-fixture/#\n");
+    new ReflectionMethod($broker, 'saveAdoptionProfile')->invoke($broker, ['profile' => $profile, 'acl' => $acl]);
     $account = bin2hex(random_bytes(12));
     IPS_RequestAction($second, 'SaveCredentials', json_encode(['username' => 'import-user', 'password' => $account], JSON_THROW_ON_ERROR));
     IPS_SetProperty($second, 'Bridges', '[]');
     IPS_ApplyChanges($second);
     IPS_RequestAction($second, 'Start', 0);
     check(statusIs($second, IS_ACTIVE), 'The adopted TLS profile with a second listener and outgoing bridge must start.');
+    check(str_contains($broker->appliedConfiguration(), "\nacl_file acl-"), 'The adopted rules must apply on the first start.');
     fclose(mqttConnect($secondPort, 5, 'import-user', $account));
     fclose(mqttConnect($extra, 5, 'import-user', $account, caFile: $tls['certificate']));
     awaitBridgeStatus($second, 'imported', 'Connected', '–');
@@ -688,6 +712,11 @@ function checkImportedProfile(int $first, int $firstPort, int $second, int $seco
     rename($tls['key'], $tls['key'] . '.retired');
     IPS_RequestAction($second, 'Start', 0);
     check(statusIs($second, IS_ACTIVE), 'The adopted listeners must start with the managed key when the source path is gone.');
+    IPS_RequestAction($second, 'EditAdoptedTopicAcl', 0);
+    check(
+        IPS_GetProperty($second, 'UseTopicAcl') && json_decode(IPS_GetProperty($second, 'TopicRules'), true) === $acl['rules'],
+        'The adopted ACL must be editable without the original source file.'
+    );
 }
 
 function awaitBridgeStatus(int $instance, string $name, string $state, string $error): array

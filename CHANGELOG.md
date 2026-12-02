@@ -2,6 +2,7 @@
 
 ## Neu
 
+- **Mosquitto Broker** importiert vorhandene `acl_file`-Regeln in die editierbare Topic-Liste und übernimmt die brokerweite ACL beim Wechsel eines lokalen Brokers zu Symcon. Der Import unterstützt benutzerbezogene Regeln, anonyme Regeln und globale Muster.
 - **MQTT 5 Client** unterstützt einen konfigurierbaren Last Will mit Topic, Inhalt, QoS, Retain und Will-Verzögerung.
 - **MQTT 5 Client** kann einzelne Filter aus Skripten an- und abmelden, MQTT-Bestätigungen abfragen und die Änderungen beim Wiederverbinden anwenden.
 - **Mosquitto Broker** verwaltet mehrere Konten mit optionalen Lese- und Schreibrechten pro Topic-Filter. Beim Ändern eines Kontos bleiben die übrigen Passwort-Hashes erhalten.

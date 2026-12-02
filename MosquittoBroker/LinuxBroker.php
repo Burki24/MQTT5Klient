@@ -59,9 +59,10 @@ final class LinuxBroker extends Broker
         private readonly string $platform = '',
         array $tls = [],
         ?string $topicRules = null,
-        bool $useAdoptedProfile = true
+        bool $useAdoptedProfile = true,
+        bool $useAdoptedTopicAcl = true
     ) {
-        parent::__construct($directory, $bridges, $bridgeCredentials, $tls, $topicRules, $useAdoptedProfile);
+        parent::__construct($directory, $bridges, $bridgeCredentials, $tls, $topicRules, $useAdoptedProfile, $useAdoptedTopicAcl);
     }
 
     public static function isSupported(string $platform, string $architecture): bool
@@ -112,6 +113,13 @@ final class LinuxBroker extends Broker
             $this->verifyDistributionTool('/' . $file);
         }
         $settings = RaspberryPiAdoptionConfiguration::read();
+        if (isset($settings['aclPath'])) {
+            $path = $settings['aclPath'];
+            if (!str_starts_with($path, '/etc/mosquitto/') || realpath($path) !== $path) {
+                throw new RuntimeException('The source ACL file must be inside /etc/mosquitto.');
+            }
+            $settings['acl'] = TopicAcl::read($path);
+        }
         if (isset($settings['profile'])) {
             $settings['profile'] = AdoptionProfile::snapshot($settings['profile'], static function (string $path): string
             {

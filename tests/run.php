@@ -46,9 +46,14 @@ CONF;
     ], 'The Windows service configuration did not preserve the listener, credentials and database.');
     $expanded = WindowsAdoptionConfiguration::read($configuration . "\nlistener 1885 127.0.0.1\ncertfile server.crt\nkeyfile server.key\nconnection old\naddress 127.0.0.1:29999\ntopic archive/# out 1", $sourceDirectory);
     check(count($expanded['profile']['listeners']) === 2 && isset($expanded['profile']['bridges']['old']), 'The Windows preview must include extra listeners and native bridges.');
+    check(
+        WindowsAdoptionConfiguration::read($configuration . "\nacl_file acl.txt", $sourceDirectory)['aclPath'] === "$sourceDirectory/acl.txt",
+        'The Windows source ACL must be resolved from the service installation.'
+    );
     foreach ([
         $configuration . "\nlistener 1884 127.0.0.1",
         $configuration . "\ninclude_dir C:\\custom",
+        $configuration . "\nper_listener_settings true\nacl_file acl.txt",
         str_replace('C:\Program Files\mosquitto', 'C:\Other', $configuration),
         str_replace('allow_anonymous false', 'allow_anonymous true', $configuration),
         str_replace('state.db', 'NUL.txt', $configuration),
@@ -86,6 +91,10 @@ CONF;
     );
     $expanded = RaspberryPiAdoptionConfiguration::parse($main, [$listener . "\nlistener 18845 127.0.0.1\ncertfile /etc/mosquitto/test.crt\nkeyfile /etc/mosquitto/test.key"]);
     check(($expanded['profile']['listeners'][1]['tls']['certificate'] ?? '') === '/etc/mosquitto/test.crt', 'The Raspberry Pi preview must include its TLS listener.');
+    check(
+        RaspberryPiAdoptionConfiguration::parse($main, [$listener, 'acl_file /etc/mosquitto/acl'])['aclPath'] === '/etc/mosquitto/acl',
+        'The Raspberry Pi config.d may provide the broker-wide ACL path.'
+    );
     foreach ([
         $listener . "\nlistener 18844 127.0.0.1",
         $listener . "\ninclude_dir /tmp",
@@ -119,6 +128,7 @@ CONF;
     ], 'The SymOS broker settings were not preserved.');
     $expanded = SymOsAdoptionSource::parse($config . "\nlistener 18885 127.0.0.1\nconnection native\naddress 127.0.0.1:29999\nremote_clientid original-id\ntopic fixture");
     check(($expanded['profile']['bridges']['native']['options']['remote_clientid'] ?? '') === 'original-id', 'The portable SymOS preview must preserve a configured bridge ID.');
+    check(SymOsAdoptionSource::parse($config . "\nacl_file data/acl")['aclPath'] === 'data/acl', 'The SymOS preview must accept a source-relative ACL.');
     foreach ([
         $config . "\nlistener 18884 127.0.0.1",
         $config . "\ninclude_dir ./config",

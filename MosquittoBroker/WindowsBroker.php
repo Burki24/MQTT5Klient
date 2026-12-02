@@ -135,6 +135,10 @@ PS, true, 'No supported Windows Mosquitto service was found.', false);
             throw new RuntimeException('The Windows service listener does not match its configuration.');
         }
         $this->validateAdoptionPaths($settings['credentials'] === null ? [] : [$settings['credentials']], $settings['database']);
+        if (isset($settings['aclPath'])) {
+            $this->validateAdoptionPaths([$settings['aclPath']], null);
+            $settings['acl'] = TopicAcl::read($settings['aclPath']);
+        }
         if (isset($settings['profile'])) {
             $settings['profile'] = AdoptionProfile::snapshot($settings['profile'], function (string $path) use ($directory): string
             {

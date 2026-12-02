@@ -41,7 +41,7 @@ final class RaspberryPiAdoptionConfiguration
         $options = [];
         $allowed = [
             'listener', 'protocol', 'socket_domain', 'allow_anonymous', 'password_file',
-            'persistence', 'persistence_location', 'persistence_file', 'pid_file', 'log_dest', 'include_dir'
+            'persistence', 'persistence_location', 'persistence_file', 'pid_file', 'log_dest', 'include_dir', 'acl_file', 'per_listener_settings'
         ];
         foreach (explode("\n", $combined) as $line) {
             $line = trim($line);
@@ -83,12 +83,15 @@ final class RaspberryPiAdoptionConfiguration
         if ($credentials !== null && preg_match('~\A/etc/mosquitto/(?:conf\.d/)?[A-Za-z0-9_-][A-Za-z0-9._-]*\z~D', $credentials) !== 1) {
             throw new RuntimeException('The Raspberry Pi broker password file must be inside /etc/mosquitto.');
         }
+        if (($options['per_listener_settings'] ?? 'false') !== 'false') {
+            throw new RuntimeException('Only a broker-wide ACL file can be imported.');
+        }
         return [
             'port'        => (int) $listener[1],
             'allowLan'    => $allowLan,
             'database'    => "$directory/$database",
             'credentials' => $credentials
-        ] + ($profile === [] ? [] : ['profile' => $profile]);
+        ] + ($profile === [] ? [] : ['profile' => $profile]) + (isset($options['acl_file']) ? ['aclPath' => $options['acl_file']] : []);
     }
 
     private static function readFile(string $path): string

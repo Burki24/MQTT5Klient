@@ -41,6 +41,8 @@ final class AdoptionProfile
                     throw new RuntimeException(self::ERROR);
                 }
                 $bridges[$bridge] = ['options' => [], 'topics' => [], 'tls' => []];
+            } elseif (in_array($key, ['acl_file', 'per_listener_settings'], true)) {
+                $base[] = $line;
             } elseif ($bridge !== null) {
                 self::bridgeOption($bridges[$bridge], $key, $value);
             } elseif ($current >= 0 && in_array($key, ['certfile', 'keyfile', 'tls_version', 'require_certificate', 'protocol', 'socket_domain'], true)) {

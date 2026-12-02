@@ -6,6 +6,7 @@ use Burki24\MosquittoBroker\BridgeConfiguration;
 use Burki24\MosquittoBroker\Broker;
 use Burki24\MosquittoBroker\LinuxBroker;
 use Burki24\MosquittoBroker\PortUnavailableException;
+use Burki24\MosquittoBroker\TopicAcl;
 use Burki24\MosquittoBroker\WindowsBroker;
 use Burki24\SymconModuleHelper\DebugFlowHelper;
 
@@ -64,7 +65,8 @@ class MosquittoBroker extends IPSModuleStrict
         $action = in_array($Ident, [
             'InspectWindowsBroker', 'InspectRaspberryPiBroker', 'InspectSymOsBroker', 'AdoptWindowsBroker', 'AdoptRaspberryPiBroker',
             'AdoptSymOsBroker', 'Install', 'InstallAndStart', 'RunInstall', 'Repair', 'Update', 'RunMaintenance', 'CheckPort', 'TestConnection',
-            'SaveCredentials', 'DeleteCredentials', 'SaveBridgeCredentials', 'ImportListenerTls', 'ImportBridgeTls', 'RemoveBridgeTls', 'Start', 'StartOnBoot', 'Stop', 'CheckBroker'
+            'SaveCredentials', 'DeleteCredentials', 'SaveBridgeCredentials', 'ImportListenerTls', 'ImportBridgeTls', 'RemoveBridgeTls',
+            'ImportTopicAcl', 'EditAdoptedTopicAcl', 'Start', 'StartOnBoot', 'Stop', 'CheckBroker'
         ], true) ? $Ident : 'Unbekannt';
         $this->DebugFlowCall(__FUNCTION__, __LINE__, fn () => $this->executeAction($Ident, $Value), true, ['Aktion' => $action]);
     }
@@ -76,14 +78,15 @@ class MosquittoBroker extends IPSModuleStrict
         $credentials = $this->ReadAttributeString('BridgeCredentials');
         $acl = $this->ReadPropertyBoolean('UseTopicAcl') ? $this->ReadPropertyString('TopicRules') : null;
         $keepImported = $this->ReadPropertyBoolean('UseAdoptedProfile');
+        $keepImportedAcl = $this->ReadPropertyBoolean('UseAdoptedTopicAcl');
         $tls = ['enabled' => $this->ReadPropertyBoolean('UseTLS')] + $this->tlsMaterial();
         if (WindowsBroker::isSupported()) {
-            return new WindowsBroker($directory, $bridges, $credentials, $tls, $acl, $keepImported);
+            return new WindowsBroker($directory, $bridges, $credentials, $tls, $acl, $keepImported, $keepImportedAcl);
         }
         if (PHP_OS_FAMILY === 'Linux') {
             [$platform, $architecture] = $this->linuxTarget();
             if (LinuxBroker::isSupported($platform, $architecture)) {
-                return new LinuxBroker($directory, $architecture, $bridges, $credentials, $platform, $tls, $acl, $keepImported);
+                return new LinuxBroker($directory, $architecture, $bridges, $credentials, $platform, $tls, $acl, $keepImported, $keepImportedAcl);
             }
         }
         return null;
@@ -102,6 +105,7 @@ class MosquittoBroker extends IPSModuleStrict
         $this->RegisterPropertyBoolean('AllowLan', false);
         $this->RegisterPropertyBoolean('UseTLS', false);
         $this->RegisterPropertyBoolean('UseTopicAcl', false);
+        $this->RegisterPropertyBoolean('UseAdoptedTopicAcl', true);
         $this->RegisterPropertyBoolean('UseAdoptedProfile', true);
         $this->RegisterPropertyString('TopicRules', '[]');
         $this->RegisterPropertyBoolean('AutoStart', false);
@@ -142,6 +146,19 @@ class MosquittoBroker extends IPSModuleStrict
                     break;
                 case 'ListenerTlsStatus':
                     $field['caption'] = $this->listenerTlsCaption();
+                    break;
+                case 'TopicAclPanel':
+                    try {
+                        $hasAdoptedAcl = $broker?->adoptedTopicRules() !== null;
+                    } catch (RuntimeException) {
+                        $hasAdoptedAcl = false;
+                    }
+                    foreach ($field['items'] as &$item) {
+                        if (in_array($item['name'] ?? '', ['UseAdoptedTopicAcl', 'EditAdoptedTopicAclButton'], true)) {
+                            $item['visible'] = $hasAdoptedAcl;
+                        }
+                    }
+                    unset($item);
                     break;
                 case 'InstallAndStartButton':
                     $field['visible'] = $broker !== null && $version === null && !$broker->hasRuntime();
@@ -300,6 +317,9 @@ class MosquittoBroker extends IPSModuleStrict
                     $preview .= ' ' . $this->Translate($source['credentials'] === null
                         ? 'Existing persistent MQTT data is copied. The source has no password file.'
                         : 'The password file and existing persistent MQTT data are copied.');
+                    if (isset($source['acl'])) {
+                        $preview .= ' ' . sprintf($this->Translate('The source ACL is copied (%d rules).'), count($source['acl']['rules']));
+                    }
                     $this->SetBuffer('AdoptionToken', $source['token']);
                     $this->SetBuffer('AdoptionPreview', $preview);
                     $this->UpdateFormField('AdoptionPreview', 'caption', $preview);
@@ -405,6 +425,7 @@ class MosquittoBroker extends IPSModuleStrict
                             $settings[] = $this->ReadPropertyString('SymOSImportFolder');
                         }
                         $this->withServiceAdoptionLock(fn () => $adoption->adopt(...$settings));
+                        $this->ReloadForm();
                         break;
                     }
                     if (!in_array($operation, ['Repair', 'Update'], true)) {
@@ -458,6 +479,19 @@ class MosquittoBroker extends IPSModuleStrict
                     }
                     $broker->deleteCredentials($Value);
                     $this->UpdateFormField('BrokerAccounts', 'values', json_encode($this->accountRows($broker), JSON_THROW_ON_ERROR));
+                    break;
+
+                case 'ImportTopicAcl':
+                case 'EditAdoptedTopicAcl':
+                    $rules = $Ident === 'EditAdoptedTopicAcl' ? $broker->adoptedTopicRules()
+                        : (is_string($Value) ? TopicAcl::read($Value)['rules'] : null);
+                    if ($rules === null) {
+                        throw new RuntimeException('Select a readable ACL file or an adopted ACL.');
+                    }
+                    $this->saveTopicRules($rules);
+                    $broker = $this->broker();
+                    $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'MQTT-Topic-Rechte für die Instanz importiert.', ['Regeln' => count($rules)]);
+                    $this->ReloadForm();
                     break;
 
                 case 'Start':
@@ -518,7 +552,7 @@ class MosquittoBroker extends IPSModuleStrict
                 $this->UpdateFormField('PortMessage', 'caption', $message);
                 return;
             }
-            if ($Ident === 'TestConnection') {
+            if (in_array($Ident, ['TestConnection', 'ImportTopicAcl', 'EditAdoptedTopicAcl'], true)) {
                 echo $message;
                 return;
             }
@@ -535,6 +569,19 @@ class MosquittoBroker extends IPSModuleStrict
         } finally {
             IPS_SemaphoreLeave($lock);
         }
+    }
+
+    private function saveTopicRules(array $rules): void
+    {
+        TopicAcl::render($rules);
+        if (IPS_HasChanges($this->InstanceID)) {
+            throw new RuntimeException('Apply or discard the pending instance settings before importing an ACL.');
+        }
+        $configuration = json_decode(IPS_GetConfiguration($this->InstanceID), true, flags: JSON_THROW_ON_ERROR);
+        $configuration['UseTopicAcl'] = true;
+        $configuration['TopicRules'] = json_encode($rules, JSON_THROW_ON_ERROR);
+        IPS_SetConfiguration($this->InstanceID, json_encode($configuration, JSON_THROW_ON_ERROR));
+        IPS_ApplyChanges($this->InstanceID);
     }
 
     private function saveBridgeCredentials(#[SensitiveParameter] mixed $value): void
@@ -775,6 +822,9 @@ class MosquittoBroker extends IPSModuleStrict
     {
         if ($error instanceof PortUnavailableException && $error->suggestedPort !== null) {
             return sprintf($this->Translate('MQTT port %d is unavailable. Try port %d.'), $error->port, $error->suggestedPort);
+        }
+        if ($error->getMessage() === TopicAcl::INVALID_LINE) {
+            return sprintf($this->Translate(TopicAcl::INVALID_LINE), $error->getCode());
         }
         $locale = json_decode(file_get_contents(__DIR__ . '/locale.json'), true, 512, JSON_THROW_ON_ERROR);
         $message = $error->getMessage();
