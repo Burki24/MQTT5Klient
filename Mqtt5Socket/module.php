@@ -22,7 +22,7 @@ class MQTT5Socket extends IPSModuleStrict
     private const RETRY_SECONDS = 5;
     private const CONNECT_INTERVAL = 1000;
     private const EXCHANGE_INTERVAL = 200;
-    private const QUEUE_PART_BYTES = 240 * 1024;
+    private const QUEUE_PART_BYTES = DataFlow::SEND_LIMIT;
     private const QUEUE_LIMIT_BYTES = 2 * self::QUEUE_PART_BYTES;
     private const INVALID_ENDPOINT = 201;
     private const START_FAILED = 208;
@@ -229,7 +229,7 @@ class MQTT5Socket extends IPSModuleStrict
                     $this->SetStatus(IS_ACTIVE);
                     $this->SetTimerInterval('TransportTick', self::EXCHANGE_INTERVAL);
                     $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'EMPFANG', 'Transportverbindung aufgebaut.');
-                    if (!$this->handleReply($worker, $this->notify('Open', $token))) {
+                    if (!$this->handleReply($worker, $this->notify('Open', $token, ['Socket' => $this->InstanceID]))) {
                         $this->retry($token);
                         return;
                     }

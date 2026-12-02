@@ -15,6 +15,13 @@
             "caption": "Client ID (empty for automatic)"
         },
         {
+            "type": "NumberSpinner",
+            "name": "SessionExpiryInterval",
+            "caption": "Session expiry in seconds (0 = new session each time)",
+            "minimum": 0,
+            "maximum": 2147483647
+        },
+        {
             "type": "ValidationTextBox",
             "name": "Username",
             "caption": "Username"

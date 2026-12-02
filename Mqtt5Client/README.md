@@ -7,7 +7,15 @@ Der MQTT‑5-Klient sendet und empfängt Nachrichten in Symcon ab 9.0. Die Insta
 1. Lege eine Instanz **MQTT 5 Client** an und verbinde sie mit einer Instanz **MQTT 5 Socket**. Die Verwaltungskonsole bietet den Socket als übergeordnete Instanz an. Trage im Socket Host, Port und gegebenenfalls TLS-Optionen ein. Für einen lokalen Mosquitto-Broker sind `127.0.0.1` und `1883` üblich. Aktiviere den Socket und übernimm seine Einstellungen.
 2. Trage im **MQTT 5 Client** bei Bedarf MQTT-Benutzername und Passwort ein. Wenn die Client-ID leer bleibt, erzeugt die Instanz eine eigene.
 3. Füge unter **Abonnements** je Topic-Filter eine Zeile hinzu und wähle QoS 0, 1 oder 2. Der Filter `beispiel` empfängt nur Nachrichten auf genau diesem Topic. Mit `beispiel/#` empfängst du auch dessen Untertopics. Ein führender Schrägstrich gehört zum Topic und muss mit den gesendeten Topics übereinstimmen. **Eigene Nachrichten ausblenden** aktiviert die MQTT‑5-Option *No Local* für dieses Abonnement.
-4. Aktiviere den Klienten und übernimm die Änderungen. Die Variable **Verbindung** zeigt den aktuellen Sitzungsstatus. Nach einer Unterbrechung startet der Socket die Verbindung erneut und der Klient abonniert die Filter wieder. Die Variablen **Letzte Unterbrechung** und **Grund der letzten Unterbrechung** zeigen Zeitpunkt und Ursache des letzten Ausfalls einer laufenden Sitzung auch nach der Wiederverbindung.
+4. Aktiviere den Klienten und übernimm die Änderungen. Die Variable **Verbindung** zeigt den aktuellen Sitzungsstatus. Nach einer Unterbrechung startet der Socket die Verbindung erneut. Die Variablen **Letzte Unterbrechung** und **Grund der letzten Unterbrechung** zeigen Zeitpunkt und Ursache des letzten Ausfalls einer laufenden Sitzung auch nach der Wiederverbindung.
+
+### Sitzungen nach Verbindungsabbrüchen fortsetzen
+
+Bei **Sitzungsdauer nach Trennung** steht standardmäßig `0`. Der Klient startet dann beim Wiederverbinden eine neue Sitzung und abonniert die Filter erneut. Trage beispielsweise `60` Sekunden ein, damit der Broker die Sitzung für eine kurze Unterbrechung vorhalten kann. Verwende für jede gleichzeitig genutzte Klienteninstanz eine eigene Client-ID.
+
+Bestätigt der Broker die fortgesetzte Sitzung, bleiben die bestehenden Abonnements aktiv und der Klient führt offene QoS‑1- und QoS‑2-Sendungen mit ihrer bisherigen Referenz fort. Der Broker kann während der Unterbrechung wartende Nachrichten zustellen. Der Klient nimmt neue Sendeaufträge entgegen, sobald er die noch zu wiederholenden Pakete übertragen hat. Ist die Sitzung abgelaufen oder hat der Broker sie verloren, abonniert der Klient neu und setzt offene Sendungen der alten Sitzung auf `aborted`.
+
+Der Klient hält den Sitzungszustand im Arbeitsspeicher von Symcon und offene MQTT-Pakete vorübergehend im lokalen Symcon-Cache. Nach einem Neustart von Symcon, einem Gateway-Wechsel oder dem Anwenden der Instanzkonfiguration beginnt eine neue Sitzung. Die Broker-Einstellungen können die Sitzungslaufzeit und die Menge wartender Nachrichten begrenzen.
 
 ### Bestehende Instanzen umstellen
 
@@ -40,13 +48,13 @@ Für parallele Sendungen verwenden PHP-Skripte bei QoS 1 oder 2 `MOSQ5_PublishTr
 
 `MOSQ5_GetBrokerCapabilities($instanceID)` liefert bei aktiver MQTT-Verbindung `MaximumQoS`, `MaximumPacketSize` (Bytes oder `null`, wenn der Broker keine Grenze meldet), `ReceiveMaximum` und `RetainAvailable`. Ohne aktive MQTT-Verbindung liefert die Funktion ein leeres Array.
 
-`MOSQ5_GetZigbeeBridgeTopics($instanceID)` liefert die als online gemeldeten, einstufigen Zigbee2MQTT-Basistopics der aktuellen Sitzung. Dafür muss ein vorhandenes Abonnement die jeweiligen `<Basistopic>/bridge/state`-Meldungen empfangen. Beim Neuverbinden liefern gespeicherte Statusmeldungen die Liste erneut. Pro Client werden bis zu 256 Einträge gehalten.
+`MOSQ5_GetZigbeeBridgeTopics($instanceID)` liefert die als online gemeldeten, einstufigen Zigbee2MQTT-Basistopics der aktuellen Sitzung. Dafür muss ein vorhandenes Abonnement die jeweiligen `<Basistopic>/bridge/state`-Meldungen empfangen. Nach dem Start einer neuen Sitzung liefern gespeicherte Statusmeldungen die Liste erneut. Pro Client werden bis zu 256 Einträge gehalten.
 
 Mit `MOSQ5_GetPublishStatus($instanceID, $reference)` können Skripte die nächste Aktion vom Feld `Status` abhängig machen.
 
 | `Status` | Bedeutung | Zusätzliche Felder |
 | --- | --- | --- |
-| `pending` | Die abschließende Broker-Bestätigung steht aus. Bei QoS 2 wartet der Klient nach einem erfolgreichen PUBREC auf PUBCOMP. | `PacketId` |
+| `pending` | Die abschließende Broker-Bestätigung steht aus. Bei QoS 2 wartet der Klient nach einem erfolgreichen PUBREC auf PUBCOMP. Der Status gilt auch während einer Unterbrechung, solange der Klient die Sitzung noch fortsetzen kann. | `PacketId` |
 | `confirmed` | Der Broker hat die Veröffentlichung bestätigt. Dazu zählt auch der Reason-Code `0x10`, wenn keine Abonnenten zum Topic passen. | `PacketId`, `ReasonCode` |
 | `rejected` | Der Broker hat einen MQTT-Reason-Code ab `0x80` zurückgegeben. | `PacketId`, `ReasonCode` |
 | `aborted` | Die Sitzung endete vor der abschließenden Bestätigung. Ob der Broker die Nachricht zuvor verarbeitet hat, bleibt offen. | `PacketId` |
@@ -55,7 +63,7 @@ Mit `MOSQ5_GetPublishStatus($instanceID, $reference)` können Skripte die nächs
 
 Der Klient hält bis zu 512 Broker-Bestätigungen und 512 Abbrüche im Instanzpuffer. Nach fünf Minuten liefert die Statusabfrage `expired`, solange die Referenz noch im Puffer steht. Abbrüche belegen keinen Platz im Puffer für Broker-Bestätigungen.
 
-Der Klient startet bei jeder Verbindung mit einer neuen Sitzung. Beim Sitzungsende werden ausstehende Sendungen abgebrochen. Der Empfang unterstützt MQTT-Pakete bis 1 MiB. Der I/O-Sendepuffer nimmt insgesamt bis zu 240 KiB MQTT-Paketdaten auf. Erweiterte Authentifizierung, Topic Aliases und Last Will sind in dieser Ausbaustufe nicht verfügbar. Die MQTT-Zugangsdaten sind Bestandteil der Instanzeinstellungen und damit der Datensicherung.
+Der Empfang unterstützt MQTT-Pakete bis 1 MiB. Der I/O-Sendepuffer nimmt insgesamt bis zu 240 KiB MQTT-Paketdaten auf. Erweiterte Authentifizierung, Topic Aliases und Last Will sind in dieser Ausbaustufe nicht verfügbar. Die MQTT-Zugangsdaten sind Bestandteil der Instanzeinstellungen und damit der Datensicherung.
 
 ## Lizenz
 

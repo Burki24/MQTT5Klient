@@ -33,7 +33,7 @@ final class Session
         };
     }
 
-    public function subscribe(array $subscriptions): string
+    public function subscribe(array $subscriptions, bool $retainedOnlyForNew = false): string
     {
         $body = '';
         foreach ($subscriptions as $row) {
@@ -44,7 +44,7 @@ final class Session
                 || !is_bool($noLocal) || ($noLocal && str_starts_with($topic, '$share/'))) {
                 throw new RuntimeException('Enter a valid subscription topic filter and QoS.');
             }
-            $body .= Packet::field($topic, true) . chr($qos | ($noLocal ? 4 : 0));
+            $body .= Packet::field($topic, true) . chr($qos | ($noLocal ? 4 : 0) | ($retainedOnlyForNew ? 0x10 : 0));
         }
         if ($body === '') {
             return '';
@@ -107,7 +107,7 @@ final class Session
         $flags = $packet->byte();
         $reason = $packet->byte();
         $properties = $packet->readProperties(Packet::CONNACK_PROPERTIES);
-        if ($this->state['phase'] !== 'connecting' || $flags !== 0 || !$packet->empty()
+        if ($this->state['phase'] !== 'connecting' || $flags > 1 || ($flags === 1 && ($reason !== 0 || ($this->state['expiry'] ?? 0) === 0)) || !$packet->empty()
             || ($properties['ReceiveMaximum'] ?? 1) === 0 || ($properties['MaximumPacketSize'] ?? 1) === 0) {
             throw new RuntimeException('The broker returned an invalid MQTT 5 CONNACK.');
         }
@@ -120,7 +120,7 @@ final class Session
         $this->state['phase'] = 'online';
         $this->state['keepAlive'] = $properties['ServerKeepAlive'] ?? $this->state['keepAlive'];
         $this->state['limits'] = $properties;
-        return ['connected' => true];
+        return $flags === 1 ? ['connected' => true, 'resumed' => true] : ['connected' => true];
     }
 
     private function incomingPublish(int $header, Packet $packet): array
@@ -131,8 +131,9 @@ final class Session
             if (!isset($this->state['incoming'][$id]) && count($this->state['incoming']) >= Packet::RECEIVE_MAXIMUM) {
                 throw new RuntimeException('Too many MQTT messages are awaiting confirmation.');
             }
+            $duplicate = isset($this->state['incoming'][$id]);
             $this->state['incoming'][$id] = true;
-            return ['hold' => $id, 'reply' => Packet::frame(0x50, pack('n', $id))];
+            return ['hold' => $id, 'duplicate' => $duplicate, 'reply' => Packet::frame(0x50, pack('n', $id))];
         }
         return ['message' => $message, 'reply' => $qos === 1 ? Packet::frame(0x40, pack('n', $id)) : ''];
     }

@@ -98,11 +98,15 @@ final class Packet
         return $packet;
     }
 
-    public static function connect(string $id, string $user, #[\SensitiveParameter] string $password, int $keepAlive): string
+    public static function connect(string $id, string $user, #[\SensitiveParameter] string $password, int $keepAlive, int $expiry = 0, bool $resume = false): string
     {
-        $flags = 0x02 | ($user !== '' ? 0x80 : 0) | ($password !== '' ? 0x40 : 0);
+        $flags = ($resume ? 0 : 0x02) | ($user !== '' ? 0x80 : 0) | ($password !== '' ? 0x40 : 0);
+        $properties = ['MaximumPacketSize' => self::LIMIT, 'ReceiveMaximum' => self::RECEIVE_MAXIMUM];
+        if ($expiry > 0) {
+            $properties['SessionExpiryInterval'] = $expiry;
+        }
         return self::frame(0x10, "\x00\x04MQTT\x05" . chr($flags) . pack('n', $keepAlive)
-            . self::properties(['MaximumPacketSize' => self::LIMIT, 'ReceiveMaximum' => self::RECEIVE_MAXIMUM], ['MaximumPacketSize', 'ReceiveMaximum'])
+            . self::properties($properties, ['MaximumPacketSize', 'ReceiveMaximum', 'SessionExpiryInterval'])
             . self::field($id, true) . ($user === '' ? '' : self::field($user, true))
             . ($password === '' ? '' : self::field($password, false)));
     }

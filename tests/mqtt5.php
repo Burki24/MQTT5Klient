@@ -104,7 +104,7 @@ function checkMqtt5Protocol(): void
     [$header, $publish] = Packet::takeFrame($buffer);
     check($header === 0x35 && $buffer === "\xd0\x00", 'The parser must preserve a coalesced second frame.');
     $ack = $session->receive($header, $publish);
-    check($ack === ['hold' => $id, 'reply' => "\x50\x02" . pack('n', $id)], 'Incoming QoS 2 must wait for PUBREL.');
+    check($ack === ['hold' => $id, 'duplicate' => false, 'reply' => "\x50\x02" . pack('n', $id)], 'Incoming QoS 2 must wait for PUBREL.');
     $ack = $session->receive(0x50, new Packet(pack('n', $id)));
     check($ack === ['reply' => "\x62\x02" . pack('n', $id)], 'Outgoing QoS 2 did not advance to PUBREL.');
     $release = $session->receive(0x62, new Packet(pack('n', $id)));
@@ -356,6 +356,93 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
         $setBuffer->invoke($client, $buffer, json_encode($entries, JSON_THROW_ON_ERROR));
         check($client->GetPublishConfirmation($reference) === [] && $client->GetPublishStatus($reference) === ['Status' => 'expired'], 'A retained reference with an expired result must report expired.');
     }
+}
+
+function checkMqtt5PersistentSession(string $modulePath, string $libraryId): void
+{
+    $module = json_decode(file_get_contents($modulePath . '/module.json'), true, flags: JSON_THROW_ON_ERROR);
+    IPS\ModuleLoader::loadSingleModule($modulePath, $libraryId);
+    $definition = IPS\ModuleLoader::getModule($module['id']);
+    $definition['Class'] = Mqtt5DebugTestClient::class;
+    $instance = IPS\ObjectManager::registerObject(1);
+    IPS\InstanceManager::createInstance($instance, $definition);
+    $client = IPS\InstanceManager::getInstanceInterface($instance);
+    IPS_SetProperty($instance, 'SessionExpiryInterval', 60);
+    IPS_SetProperty($instance, 'Subscriptions', '[{"Topic":"fixture/#","QoS":2}]');
+    IPS_SetProperty($instance, 'Enabled', true);
+    $client->ApplyChanges();
+    $transport = static function (string $event, string $token, string $wire = '', int $socket = 10001) use ($client): string
+    {
+        $reply = $client->ReceiveData(json_encode([
+            'DataID' => DataFlow::RX, 'Event' => $event, 'Token' => $token, 'Socket' => $socket, 'Buffer' => bin2hex($wire)
+        ], JSON_THROW_ON_ERROR));
+        return hex2bin(json_decode($reply, true)['Buffer'] ?? '');
+    };
+
+    $connect = $transport('Open', 'first');
+    check(str_contains($connect, "\x00\x04MQTT\x05\x02") && str_contains($connect, "\x11" . pack('N', 60)), 'Clean Start must request the configured session expiry.');
+    check(str_starts_with($transport('Frame', 'first', "\x20\x03\x00\x00\x00"), "\x82"), 'A new session must subscribe.');
+    $transport('Frame', 'first', "\x90\x04\x00\x01\x00\x02");
+    $first = $client->PublishTracked('fixture/send', 'qos-1', 1, false, '{}');
+    $second = $client->PublishTracked('fixture/send', 'qos-2', 2, false, '{}');
+    $third = $client->PublishTracked('fixture/send', 'qos-2-pending', 2, false, '{}');
+    $fourth = $client->PublishTracked('fixture/send', 'second-qos-1', 1, false, '{}');
+    $sent = $client->outbound;
+    check($transport('Frame', 'first', "\x50\x02\x00\x03") === "\x62\x02\x00\x03", 'QoS 2 must advance before the interrupted PUBREL.');
+    $payload = str_repeat("\x00\xff", 310 * 1024);
+    $inbound = Packet::frame(0x34, Packet::field('fixture/receive', true) . "\x00\x0f\x00" . $payload);
+    check($transport('Frame', 'first', $inbound) === "\x50\x02\x00\x0f" && $client->notifications === [], 'Received QoS 2 must remain deferred.');
+    $transport('Close', 'first');
+    check($client->GetPublishStatus($first)['Status'] === 'pending' && $client->GetPublishStatus($second)['Status'] === 'pending', 'TCP loss must retain the tracked publications.');
+    $transport('Error', '');
+    check(str_contains($transport('Open', 'second'), "\x00\x04MQTT\x05\x00"), 'Reconnect must request the previous session.');
+
+    $resend = $transport('Frame', 'second', "\x20\x06\x01\x00\x03\x21\x00\x01");
+    $original = hex2bin($sent[0]['Buffer']);
+    $original[0] = "\x3a";
+    check($resend === $original . "\x62\x02\x00\x03", 'A resumed session must replay the original QoS 1 PUBLISH and QoS 2 PUBREL, honoring a reduced Receive Maximum.');
+    check($transport('Frame', 'second', "\x40\x02\x00\x02") === '', 'The reduced receive window must hold the next PUBLISH until credit becomes available.');
+    $original = hex2bin($sent[2]['Buffer']);
+    $original[0] = "\x3c";
+    check($transport('Frame', 'second', "\x70\x02\x00\x03") === $original, 'QoS 2 awaiting PUBREC must replay its PUBLISH with DUP and the original packet ID.');
+    check($client->GetPublishStatus($first)['Status'] === 'confirmed' && $client->GetPublishStatus($second)['Status'] === 'confirmed', 'Replay acknowledgements must complete the original references.');
+    check($transport('Frame', 'second', "\x50\x02\x00\x04") === "\x62\x02\x00\x04", 'PUBREC must advance the replayed QoS 2 message.');
+    $original = hex2bin($sent[3]['Buffer']);
+    $original[0] = "\x3a";
+    check($transport('Frame', 'second', "\x70\x02\x00\x04") === $original && $client->GetPublishStatus($third)['Status'] === 'confirmed', 'A completed replay must release the next publication.');
+    check($transport('Frame', 'second', "\x62\x02\x00\x0f") === "\x70\x02\x00\x0f", 'A PUBREL on the new transport must release the original incoming PUBLISH.');
+    $transport('Frame', 'second', "\x62\x02\x00\x0f");
+    check(count($client->notifications) === 2 && hex2bin($client->notifications[0]['PayloadHex']) === $payload, 'Resumed incoming QoS 2 must deliver even a large binary payload exactly once.');
+
+    $transport('Close', 'second');
+    $transport('Open', 'third');
+    check(str_starts_with($transport('Frame', 'third', "\x20\x03\x00\x00\x00"), "\x82"), 'A missing broker-side session must cause a fresh subscription.');
+    check($client->GetPublishStatus($fourth)['Status'] === 'aborted', 'A lost broker-side session must abort its outstanding publication.');
+    $transport('Frame', 'third', "\x90\x04\x00\x01\x00\x02");
+    $expired = $client->PublishTracked('fixture/send', 'expiry', 1, false, '{}');
+    $transport('Close', 'third');
+    $getBuffer = new ReflectionMethod(IPSModuleStrict::class, 'GetBuffer');
+    $setBuffer = new ReflectionMethod(IPSModuleStrict::class, 'SetBuffer');
+    $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+    $state['closedAt'] = time() - 61;
+    $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+    check($client->GetPublishStatus($expired)['Status'] === 'aborted', 'An expired session must terminate pending tracked publications.');
+    check(str_contains($transport('Open', 'fourth'), "\x00\x04MQTT\x05\x02"), 'After expiry the client must start clean.');
+    $transport('Frame', 'fourth', "\x20\x03\x00\x00\x00");
+    $transport('Close', 'fourth');
+    check(str_contains($transport('Open', 'fifth', '', 10002), "\x00\x04MQTT\x05\x02"), 'Changing sockets must start a clean session.');
+    $transport('Frame', 'fifth', "\x20\x08\x00\x00\x05\x11\x00\x00\x00\x02", 10002);
+    $transport('Close', 'fifth', '', 10002);
+    $transport('Open', 'sixth', '', 10002);
+    $subscribe = $transport('Frame', 'sixth', "\x20\x08\x01\x00\x05\x11\x00\x00\x00\x02", 10002);
+    check(str_starts_with($subscribe, "\x82") && str_ends_with($subscribe, "\x12"), 'An interrupted SUBSCRIBE must be repeated without requesting retained values for existing subscriptions.');
+    $shortened = $client->PublishTracked('fixture/send', 'broker-expiry', 1, false, '{}');
+    $transport('Close', 'sixth', '', 10002);
+    $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+    $state['closedAt'] = microtime(true) - 3;
+    $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+    check($client->GetPublishStatus($shortened)['Status'] === 'aborted', 'The broker-negotiated session expiry must override the configured interval.');
+    $client->Destroy();
 }
 
 function checkBridgeConfiguration(): void

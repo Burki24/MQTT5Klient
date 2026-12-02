@@ -5,10 +5,12 @@ declare(strict_types=1);
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\Session;
+use Burki24\MosquittoBroker\Mqtt5\SessionFrames;
 use Burki24\SymconModuleHelper\DebugFlowHelper;
 
 require_once __DIR__ . '/Packet.php';
 require_once __DIR__ . '/Session.php';
+require_once __DIR__ . '/SessionFrames.php';
 require_once __DIR__ . '/../libs/Mqtt5DataFlow.php';
 if (!trait_exists(DebugFlowHelper::class, false)) {
     require_once __DIR__ . '/../libs/helper/DebugFlowHelper.php';
@@ -29,6 +31,12 @@ class MQTT5Client extends IPSModuleStrict
     public function Create(): void
     {
         $this->DebugFlowCall(__FUNCTION__, __LINE__, fn () => $this->registerConfiguration(), true);
+    }
+
+    public function Destroy(): void
+    {
+        $this->frames()->clear();
+        parent::Destroy();
     }
 
     public function ApplyChanges(): void
@@ -183,7 +191,12 @@ class MQTT5Client extends IPSModuleStrict
     {
         return $this->locked(function () use ($Reference): array
         {
-            foreach ($this->session()->state['outgoing'] as $id => $publication) {
+            $session = $this->session();
+            if ($session->state['phase'] !== 'connecting' && $this->sessionExpired($session)) {
+                $this->reset();
+                $session = $this->session();
+            }
+            foreach ($session->state['outgoing'] as $id => $publication) {
                 if (($publication['confirmation'] ?? null) === $Reference) {
                     return ['Status' => 'pending', 'PacketId' => $id];
                 }
@@ -219,6 +232,7 @@ class MQTT5Client extends IPSModuleStrict
         $this->RegisterPropertyString('KeyFile', '');
         $this->RegisterPropertyString('KeyPassword', '');
         $this->RegisterPropertyString('ClientID', '');
+        $this->RegisterPropertyInteger('SessionExpiryInterval', 0);
         $this->RegisterPropertyString('Username', '');
         $this->RegisterPropertyString('Password', '');
         $this->RegisterPropertyString('Subscriptions', '[]');
@@ -250,6 +264,7 @@ class MQTT5Client extends IPSModuleStrict
                 $this->SetBuffer($name, '');
             }
             $this->reset();
+            $this->frames()->clear();
             $this->DebugFlowWriteValue('SubscriptionsResult', '', $function, __LINE__);
             $this->DebugFlowWriteValue('PublicationResult', '', $function, __LINE__);
             if (!$this->ReadPropertyBoolean('Enabled')) {
@@ -259,6 +274,9 @@ class MQTT5Client extends IPSModuleStrict
             try {
                 $this->connectPacket();
                 $this->session()->subscribe($this->subscriptions());
+                if ($this->ReadPropertyInteger('SessionExpiryInterval') > 0) {
+                    $this->frames()->prepare();
+                }
             } catch (RuntimeException $error) {
                 $this->debugFailure($function, __LINE__, $error, 'Die MQTT-Sitzung wird nicht gestartet.');
                 $this->report($error->getMessage(), IS_INACTIVE);
@@ -282,9 +300,13 @@ class MQTT5Client extends IPSModuleStrict
     private function publishMessage(string $topic, string $payload, int $qos, bool $retain, string $propertiesJson, ?string $confirmation = null): int
     {
         $session = $this->session();
+        $stored = '';
         try {
             if ($session->state['phase'] !== 'online') {
                 throw new RuntimeException('Connect the MQTT 5 client before publishing.');
+            }
+            if (in_array(0, array_column($session->state['outgoing'], 'since'), true)) {
+                throw new RuntimeException('The MQTT client is resending pending publications.');
             }
             $properties = json_decode($propertiesJson, true);
             if (!is_array($properties)) {
@@ -294,6 +316,13 @@ class MQTT5Client extends IPSModuleStrict
             if ($confirmation !== null) {
                 $session->state['outgoing'][$id]['confirmation'] = $confirmation;
             }
+            if ($id !== 0 && $this->ReadPropertyInteger('SessionExpiryInterval') > 0) {
+                if (strlen($packet) > DataFlow::SEND_LIMIT) {
+                    throw new RuntimeException('The MQTT transport did not accept the packet.');
+                }
+                $stored = 'Sent' . $id;
+                $this->frames()->store($stored, $packet);
+            }
             $result = $this->SendDataToParent(json_encode([
                 'DataID' => DataFlow::TX, 'Token' => $session->state['token'], 'Buffer' => bin2hex($packet)
             ], JSON_THROW_ON_ERROR));
@@ -301,6 +330,9 @@ class MQTT5Client extends IPSModuleStrict
                 throw new RuntimeException('The MQTT transport did not accept the packet.');
             }
         } catch (RuntimeException $error) {
+            if ($stored !== '') {
+                $this->frames()->forget($stored);
+            }
             $this->debugFailure(__FUNCTION__, __LINE__, $error, 'Der Sendeauftrag wurde abgelehnt.');
             throw new RuntimeException($this->Translate($error->getMessage()), $error->getCode());
         }
@@ -330,9 +362,13 @@ class MQTT5Client extends IPSModuleStrict
             $session = $this->session();
             if ($event === 'Error' || $event === 'Close') {
                 if ($token === '' || $session->state['token'] === '' || $session->state['token'] === $token) {
-                    if ($session->state['phase'] !== 'reset' || $event === 'Error') {
+                    if ($session->state['phase'] !== 'reset' || $event === 'Error' || $token === '') {
                         $error = $data['Error'] ?? '';
-                        $this->reset();
+                        if ($event === 'Close' && $token === '') {
+                            $this->reset();
+                        } else {
+                            $this->suspend($session, 'offline');
+                        }
                         $this->report(
                             is_string($error) && in_array($error, [
                                 'The TCP connection to the MQTT broker was closed.',
@@ -361,11 +397,7 @@ class MQTT5Client extends IPSModuleStrict
             }
             try {
                 if ($event === 'Open' && $token !== '') {
-                    $this->reset('connecting', $token);
-                    $session = $this->session();
-                    $packet = $this->connectPacket();
-                    $this->saveSession($session, $packet);
-                    return ['Buffer' => bin2hex($packet)];
+                    return ['Buffer' => bin2hex($this->open($session, $token, (int) ($data['Socket'] ?? 0)))];
                 }
                 if ($token === '' || $token !== $session->state['token'] || !in_array($session->state['phase'], ['connecting', 'online'], true)) {
                     return ['Close' => true];
@@ -401,7 +433,8 @@ class MQTT5Client extends IPSModuleStrict
         if (!is_string($wire) || !ctype_xdigit($wire) || strlen($wire) % 2 !== 0 || strlen($wire) > 2 * Packet::LIMIT) {
             throw new RuntimeException('The broker returned an unexpected MQTT 5 packet.');
         }
-        $buffer = hex2bin($wire);
+        $bytes = hex2bin($wire);
+        $buffer = $bytes;
         $frame = Packet::takeFrame($buffer);
         if ($frame === null || $buffer !== '') {
             throw new RuntimeException('The broker returned an unexpected MQTT 5 packet.');
@@ -415,9 +448,7 @@ class MQTT5Client extends IPSModuleStrict
         }
         $event = $session->receive(...$frame);
         if (isset($event['connected'])) {
-            $this->DebugFlowWriteValue('SubscriptionsResult', '', __FUNCTION__, __LINE__);
-            $this->report('Connected to the broker via MQTT 5.', IS_ACTIVE);
-            $event['reply'] = $session->subscribe($this->subscriptions());
+            $event['reply'] = $this->establish($session, $event['resumed'] ?? false);
         }
         if (isset($event['subscriptions'])) {
             $reasons = array_column($event['subscriptions'], 'ReasonCode');
@@ -432,23 +463,129 @@ class MQTT5Client extends IPSModuleStrict
                 $this->storePublishResults('PublishConfirmations', [$event['confirmation'] => $event['publication']]);
             }
             $reason = $event['publication']['ReasonCode'];
+            $this->frames()->forget('Sent' . $event['publication']['PacketId']);
             $this->DebugFlowEvent(__FUNCTION__, __LINE__, $reason < 0x80 ? 'EMPFANG' : 'FEHLER', $reason < 0x80
                 ? 'Der Broker hat die Veröffentlichung bestätigt.'
                 : 'Der Broker hat die Veröffentlichung abgelehnt.', ['PaketID' => $event['publication']['PacketId'], 'MQTTGrundcode' => $reason]);
             $this->DebugFlowWriteValue('PublicationResult', json_encode($event['publication'], JSON_THROW_ON_ERROR), __FUNCTION__, __LINE__, false);
         }
         $message = $event['message'] ?? null;
-        $packet = $event['reply'] ?? '';
-        $this->saveSession($session, $packet);
-        $response = ['Buffer' => bin2hex($packet)];
+        $response = [];
+        $persistent = $this->ReadPropertyInteger('SessionExpiryInterval') > 0;
         if (isset($event['hold'])) {
-            $response['Hold'] = $event['hold'];
+            if ($persistent) {
+                if (!$event['duplicate']) {
+                    $this->frames()->store('Received' . $event['hold'], $bytes);
+                }
+            } else {
+                $response['Hold'] = $event['hold'];
+            }
         }
         if (isset($event['release'])) {
-            $response['Release'] = $event['release'];
-            $response['Deliver'] = $event['deliver'];
+            if ($persistent) {
+                $key = 'Received' . $event['release'];
+                if ($event['deliver']) {
+                    $stored = $this->frames()->read($key);
+                    $publication = Packet::takeFrame($stored);
+                    if ($publication === null) {
+                        $this->reset('reset');
+                        throw new RuntimeException('The buffered MQTT publication is unavailable.');
+                    }
+                    [, $message] = Session::readPublication(...$publication);
+                }
+                $this->frames()->forget($key);
+            } else {
+                $response['Release'] = $event['release'];
+                $response['Deliver'] = $event['deliver'];
+            }
         }
-        return $response;
+        $packet = $this->replay($session, $event['reply'] ?? '');
+        $this->saveSession($session, $packet);
+        return ['Buffer' => bin2hex($packet), ...$response];
+    }
+
+    private function open(Session $session, string $token, int $socket): string
+    {
+        $resume = ($session->state['expiry'] ?? 0) > 0
+            && ($session->state['socket'] ?? 0) === $socket && !$this->sessionExpired($session);
+        if (!$resume) {
+            $this->reset();
+            $session = $this->session();
+        }
+        $session->state['phase'] = 'connecting';
+        $session->state['token'] = $token;
+        $session->state['socket'] = $socket;
+        $session->state['ping'] = 0;
+        $session->state['keepAlive'] = self::KEEP_ALIVE;
+        $packet = $this->connectPacket($resume);
+        $this->saveSession($session, $packet);
+        return $packet;
+    }
+
+    private function establish(Session $session, bool $resumed): string
+    {
+        $subscribing = $session->state['subscribe'] !== [];
+        if ($resumed) {
+            // Ein Zeitstempel von 0 kennzeichnet Pakete, die auf dem neuen Transport noch ausstehen.
+            foreach ($session->state['outgoing'] as &$publication) {
+                $publication['since'] = 0;
+            }
+            unset($publication);
+            $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'EMPFANG', 'Der Broker hat die bisherige MQTT-Sitzung fortgesetzt.');
+        } else {
+            $this->discard($session);
+            $session->state['incoming'] = [];
+            $session->state['outgoing'] = [];
+            $session->state['identifier'] = 0;
+            $this->DebugFlowWriteValue('SubscriptionsResult', '', __FUNCTION__, __LINE__);
+        }
+        $session->state['subscribe'] = [];
+        $session->state['closedAt'] = 0;
+        $requested = $this->ReadPropertyInteger('SessionExpiryInterval');
+        $session->state['expiry'] = $requested > 0 ? ($session->state['limits']['SessionExpiryInterval'] ?? $requested) : 0;
+        $this->saveSession($session, '');
+        $this->report('Connected to the broker via MQTT 5.', IS_ACTIVE);
+        return !$resumed || $subscribing ? $session->subscribe($this->subscriptions(), $resumed) : '';
+    }
+
+    private function replay(Session $session, string $reply): string
+    {
+        $publications = $session->state['outgoing'];
+        $sent = array_filter($publications, static fn (array $publication): bool => $publication['since'] > 0);
+        $quota = ($session->state['limits']['ReceiveMaximum'] ?? 65535) - count($sent);
+        foreach ($publications as $id => $publication) {
+            if ($publication['since'] !== 0) {
+                continue;
+            }
+            $release = $publication['expected'] === 'PUBCOMP';
+            if (!$release && $quota <= 0) {
+                continue;
+            }
+            $packet = $release ? Packet::frame(0x62, pack('n', $id)) : $this->frames()->read('Sent' . $id);
+            $header = $packet === '' ? 0 : ord($packet[0]);
+            $limits = $session->state['limits'];
+            if ($packet === '' || strlen($packet) > ($limits['MaximumPacketSize'] ?? Packet::LIMIT)
+                || (!$release && ((($header >> 1) & 3) > ($limits['MaximumQoS'] ?? 2)
+                || (($header & 1) !== 0 && ($limits['RetainAvailable'] ?? 1) === 0)))) {
+                $this->reset('reset');
+                throw new RuntimeException('The current broker limits prevent resuming a pending MQTT publication.');
+            }
+            if (strlen($reply) + strlen($packet) > DataFlow::SEND_LIMIT) {
+                break;
+            }
+            if (!$release) {
+                $packet[0] = chr($header | 8);
+                $quota--;
+            }
+            $reply .= $packet;
+            $session->state['outgoing'][$id]['since'] = time();
+        }
+        return $reply;
+    }
+
+    private function frames(): SessionFrames
+    {
+        return new SessionFrames(IPS_GetKernelDir(), $this->InstanceID);
     }
 
     private function storePublishResults(string $buffer, array $results): void
@@ -556,24 +693,28 @@ class MQTT5Client extends IPSModuleStrict
             throw new RuntimeException('The broker did not answer the MQTT keepalive.');
         }
         foreach ($state['outgoing'] as $publication) {
-            if ($now - $publication['since'] >= self::TIMEOUT) {
+            if ($publication['since'] > 0 && $now - $publication['since'] >= self::TIMEOUT) {
                 throw new RuntimeException('The broker did not confirm an MQTT publication.');
             }
         }
         if ($state['ping'] === 0 && $state['keepAlive'] > 0 && $now - $state['lastSent'] >= max(1, $state['keepAlive'] - 1)) {
             $session->state['ping'] = $now;
-            return Packet::frame(0xc0);
+            return $this->replay($session, Packet::frame(0xc0));
         }
-        return '';
+        return $this->replay($session, '');
     }
 
-    private function connectPacket(): string
+    private function connectPacket(bool $resume = false): string
     {
         $id = $this->ReadPropertyString('ClientID');
         if ($id === '') {
             $id = 'symcon-' . substr(hash('sha256', gethostname() . ':' . IPS_GetKernelDir() . ':' . $this->InstanceID), 0, 16);
         }
-        return Packet::connect($id, $this->ReadPropertyString('Username'), $this->ReadPropertyString('Password'), self::KEEP_ALIVE);
+        $expiry = $this->ReadPropertyInteger('SessionExpiryInterval');
+        if ($expiry < 0 || $expiry > 2147483647) {
+            throw new RuntimeException('Enter an MQTT session expiry interval between 0 and 2147483647 seconds.');
+        }
+        return Packet::connect($id, $this->ReadPropertyString('Username'), $this->ReadPropertyString('Password'), self::KEEP_ALIVE, $expiry, $resume);
     }
 
     private function subscriptions(): array
@@ -610,13 +751,38 @@ class MQTT5Client extends IPSModuleStrict
         ]);
     }
 
-    private function reset(string $phase = 'offline', string $token = ''): void
+    private function sessionExpired(Session $session): bool
+    {
+        $closedAt = $session->state['closedAt'] ?? 0;
+        return $closedAt > 0 && microtime(true) - $closedAt >= $session->state['expiry'];
+    }
+
+    private function suspend(Session $session, string $phase): void
+    {
+        if (($session->state['expiry'] ?? 0) <= 0 || $this->sessionExpired($session)) {
+            $this->reset($phase);
+            return;
+        }
+        if (($session->state['closedAt'] ?? 0) === 0) {
+            $session->state['closedAt'] = microtime(true);
+        }
+        $session->state['phase'] = $phase;
+        $session->state['token'] = '';
+        $this->saveSession($session, '');
+    }
+
+    private function discard(Session $session): void
     {
         $aborted = [];
-        foreach ($this->session()->state['outgoing'] as $id => $publication) {
+        $frames = $this->frames();
+        foreach ($session->state['outgoing'] as $id => $publication) {
+            $frames->forget('Sent' . $id);
             if (isset($publication['confirmation'])) {
                 $aborted[$publication['confirmation']] = ['PacketId' => $id];
             }
+        }
+        foreach (array_keys($session->state['incoming']) as $id) {
+            $frames->forget('Received' . $id);
         }
         if ($aborted !== []) {
             $this->storePublishResults('AbortedPublications', $aborted);
@@ -624,18 +790,26 @@ class MQTT5Client extends IPSModuleStrict
                 'Anzahl' => count($aborted)
             ]);
         }
-        $this->SetBuffer('Session', '');
         $this->SetBuffer('ZigbeeBridgeTopics', '');
+    }
+
+    private function reset(string $phase = 'offline'): void
+    {
+        $this->discard($this->session());
+        $this->SetBuffer('Session', '');
         $session = $this->session();
         $session->state['phase'] = $phase;
-        $session->state['token'] = $token;
         $this->saveSession($session, '');
     }
 
     private function failed(RuntimeException $error, bool $interrupted): void
     {
-        $this->debugFailure(__FUNCTION__, __LINE__, $error, 'Die aktuelle Sitzung wird zurückgesetzt.');
-        $this->reset('reset');
+        $this->debugFailure(__FUNCTION__, __LINE__, $error, 'Die MQTT-Verbindung wird geschlossen.');
+        if ($error->getMessage() === 'The broker closed the MQTT 5 session.' && $error->getCode() === 0x8e) {
+            $this->reset('reset');
+        } else {
+            $this->suspend($this->session(), 'reset');
+        }
         $this->report($error->getMessage(), IS_INACTIVE, $error->getCode(), $interrupted);
     }
 
