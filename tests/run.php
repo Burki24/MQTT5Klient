@@ -242,6 +242,7 @@ require_once $modulePath . '/WindowsAdoptionConfiguration.php';
 require_once $modulePath . '/RaspberryPiAdoptionConfiguration.php';
 require_once $modulePath . '/SymOsAdoptionSource.php';
 checkMqtt5Protocol();
+checkMqtt5InboundValidation();
 checkMqtt5PacketLimits();
 checkBridgeConfiguration();
 checkWindowsAdoptionConfiguration();

@@ -4,6 +4,8 @@
 
 - **MQTT 5 Client** hält das vom Broker ausgehandelte Paketlimit auch bei Bestätigungen, Keepalive und Sitzungsfortsetzung ein. Wenn ein erforderliches Steuerpaket zu groß ist, meldet der Klient den Grund und schließt die Verbindung.
 - **MQTT 5 Client** übernimmt die vom Broker angekündigte Sitzungsdauer auch bei einer lokal eingestellten Dauer von `0`. Bei der Wiederverbindung setzt er ausstehende QoS‑2-Freigaben in der Reihenfolge fort, in der der Broker die zugehörigen Nachrichten bestätigt hat.
+- **MQTT 5 Client** überspringt Platzhalter und gemeinsame Abonnements, wenn der Broker sie nicht unterstützt. Die betroffenen Filter bleiben im Abonnement-Ergebnis nachvollziehbar.
+- **MQTT 5 Client** weist ungültige Broker-Pakete und Bestätigungen zurück. Der Socket sendet den MQTT-Fehlergrund, wenn das Broker-Limit und die Verbindung es zulassen, und verbindet sich anschließend erneut.
 
 # 02.12.2026 - Version 0.39 (Beta)
 

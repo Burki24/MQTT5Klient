@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
+use Burki24\MosquittoBroker\Mqtt5\ProtocolError;
 use Burki24\MosquittoBroker\Mqtt5\Session;
 use Burki24\MosquittoBroker\Mqtt5\SessionFrames;
 use Burki24\SymconModuleHelper\DebugFlowHelper;
@@ -100,7 +101,7 @@ class MQTT5Client extends IPSModuleStrict
         }
         return $this->DebugFlowCall(__FUNCTION__, __LINE__, fn (): string => $this->receiveTransport($data), false, [
             'Schnittstelle' => 'MQTT 5 Socket',
-            'Ereignis'      => in_array($event, ['Open', 'Close', 'Disconnect', 'Error', 'Frame', 'Deliver'], true) ? $event : 'Unbekannt'
+            'Ereignis'      => in_array($event, ['Open', 'Close', 'Disconnect', 'Error', 'Frame', 'FrameError', 'Deliver'], true) ? $event : 'Unbekannt'
         ]);
     }
 
@@ -451,6 +452,12 @@ class MQTT5Client extends IPSModuleStrict
                     }
                     return ['Buffer' => bin2hex($packet)];
                 }
+                if ($event === 'FrameError') {
+                    if (($data['Reason'] ?? 0) === 0x95) {
+                        throw new ProtocolError('The MQTT packet exceeds the client limit of 1 MiB.', 0x95);
+                    }
+                    throw new ProtocolError('The broker sent an invalid MQTT length.', 0x81);
+                }
                 if ($event === 'Frame' || $event === 'Deliver') {
                     $response = $this->receiveFrame($session, $data['Buffer'] ?? null, $event === 'Deliver', $message);
                     if ($message !== null) {
@@ -459,7 +466,15 @@ class MQTT5Client extends IPSModuleStrict
                     return $response;
                 }
             } catch (RuntimeException $error) {
-                $this->failed($error, $session->state['phase'] === 'online');
+                $online = $session->state['phase'] === 'online';
+                $this->failed($error, $online);
+                if ($error instanceof ProtocolError) {
+                    $message = null;
+                    $packet = Packet::frame(0xe0, chr($error->getCode()));
+                    if (!$online || $session->permitsPacketSize(strlen($packet))) {
+                        return ['Close' => true, 'DisconnectPacket' => bin2hex($packet)];
+                    }
+                }
                 return ['Close' => true];
             }
             return [];
@@ -488,7 +503,7 @@ class MQTT5Client extends IPSModuleStrict
                 $packet = $row === null ? $session->unsubscribe([$topic]) : $session->subscribe([$row]);
                 // A fresh session must be able to restore the complete desired set in one SUBSCRIBE.
                 $validation = $this->session();
-                $validation->subscribe($this->mergeSubscriptions($runtime));
+                $validation->subscribe(array_filter($this->mergeSubscriptions($runtime), static fn (array $candidate): bool => $validation->subscriptionRestriction($candidate['Topic']) === 0));
                 $id = $session->state['identifier'];
                 $accepted = $this->SendDataToParent(json_encode([
                     'DataID' => DataFlow::TX, 'Token' => $session->state['token'], 'Buffer' => bin2hex($packet)
@@ -515,13 +530,13 @@ class MQTT5Client extends IPSModuleStrict
     private function receiveFrame(Session $session, #[SensitiveParameter] mixed $wire, bool $deferred, ?array &$message): array
     {
         if (!is_string($wire) || !ctype_xdigit($wire) || strlen($wire) % 2 !== 0 || strlen($wire) > 2 * Packet::LIMIT) {
-            throw new RuntimeException('The broker returned an unexpected MQTT 5 packet.');
+            throw new ProtocolError('The broker returned an unexpected MQTT 5 packet.', 0x81);
         }
         $bytes = hex2bin($wire);
         $buffer = $bytes;
         $frame = Packet::takeFrame($buffer);
         if ($frame === null || $buffer !== '') {
-            throw new RuntimeException('The broker returned an unexpected MQTT 5 packet.');
+            throw new ProtocolError('The broker returned an unexpected MQTT 5 packet.', 0x81);
         }
         $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'EMPFANG', 'MQTT-Paket vom I/O empfangen.', [
             'Quelle' => 'MQTT 5 Socket', 'Pakettyp' => $this->packetType($frame[0])
@@ -547,7 +562,8 @@ class MQTT5Client extends IPSModuleStrict
             $this->DebugFlowEvent(__FUNCTION__, __LINE__, $rejected ? 'FEHLER' : 'EMPFANG', $rejected
                 ? 'Der Broker hat Abonnements abgelehnt.'
                 : 'Der Broker hat die Abonnements bestätigt.', ['MQTTGrundcodes' => array_count_values($reasons)]);
-            $this->DebugFlowWriteValue('SubscriptionsResult', json_encode($event['subscriptions'], JSON_THROW_ON_ERROR), __FUNCTION__, __LINE__, false);
+            $results = [...($session->state['unsupportedSubscriptions'] ?? []), ...$event['subscriptions']];
+            $this->DebugFlowWriteValue('SubscriptionsResult', json_encode($results, JSON_THROW_ON_ERROR), __FUNCTION__, __LINE__, false);
         }
         if (isset($event['publication'])) {
             if (isset($event['confirmation'])) {
@@ -628,7 +644,8 @@ class MQTT5Client extends IPSModuleStrict
         }
         // Bereits gespeicherte eingehende Pakete bleiben bei einer fortgesetzten Sitzung auch mit neuem Ablaufwert null im Cache.
         $session->state['cacheIncoming'] = $expiry > 0 || ($resumed && $session->state['expiry'] > 0);
-        $subscribing = $session->state['subscribe'] !== [] || ($session->state['runtimeOperations'] ?? []) !== [];
+        $subscribing = $session->state['subscribe'] !== [] || ($session->state['runtimeOperations'] ?? []) !== []
+            || ($session->state['unsupportedSubscriptions'] ?? []) !== [];
         $removing = array_merge(...array_values($session->state['unsubscribe'] ?? []));
         if ($resumed) {
             // Ein Zeitstempel von 0 kennzeichnet Pakete, die auf dem neuen Transport noch ausstehen.
@@ -652,12 +669,36 @@ class MQTT5Client extends IPSModuleStrict
         $this->saveSession($session, '');
         $this->report('Connected to the broker via MQTT 5.', IS_ACTIVE);
         $runtime = json_decode($this->GetBuffer('RuntimeSubscriptions'), true) ?? [];
-        $reply = !$resumed || $subscribing ? $session->subscribe($this->mergeSubscriptions($runtime), $resumed) : '';
+        $reply = !$resumed || $subscribing ? $this->restoreSubscriptions($session, $this->mergeSubscriptions($runtime), $resumed) : '';
         if ($resumed && $removing !== []) {
             $removed = array_values(array_unique(array_filter($removing, static fn (string $topic): bool => $runtime['filter:' . $topic] === null)));
             $reply .= $session->unsubscribe($removed);
         }
         return $reply;
+    }
+
+    private function restoreSubscriptions(Session $session, array $subscriptions, bool $resumed): string
+    {
+        $supported = [];
+        $unsupported = [];
+        foreach ($subscriptions as $row) {
+            $reason = $session->subscriptionRestriction($row['Topic']);
+            if ($reason === 0) {
+                $supported[] = $row;
+            } else {
+                $unsupported[] = ['Topic' => $row['Topic'], 'ReasonCode' => $reason];
+            }
+        }
+        if ($unsupported !== [] || ($session->state['unsupportedSubscriptions'] ?? []) !== []) {
+            $this->DebugFlowWriteValue('SubscriptionsResult', json_encode($unsupported, JSON_THROW_ON_ERROR), __FUNCTION__, __LINE__, false);
+        }
+        if ($unsupported !== []) {
+            $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'FEHLER', 'Abonnements wegen fehlender Broker-Fähigkeiten ausgelassen.', [
+                'MQTTGrundcodes' => array_count_values(array_column($unsupported, 'ReasonCode'))
+            ]);
+        }
+        $session->state['unsupportedSubscriptions'] = $unsupported;
+        return $session->subscribe($supported, $resumed);
     }
 
     private function replay(Session $session, string $reply): string

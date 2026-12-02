@@ -50,6 +50,8 @@ Schritt 1 ist umgesetzt. Die Prüfung deckt `[MQTT-3.2.2-15]` aus Abschnitt 3.2.
 
 Schritt 2 ist umgesetzt. Die Prüfungen decken den Vorrang des Ablaufwerts aus CONNACK nach Abschnitt 3.2.2.3.2 und die PUBREL-Reihenfolge nach `[MQTT-4.6.0-4]` ab. In der isolierten Windows-Instanz mit Symcon 9.0 setzte der Klient eine vom Broker für 60 Sekunden vorgehaltene Sitzung trotz lokalem Wert `0` fort. Bei umgekehrt empfangenen und doppelt gesendeten PUBREC wiederholte er die PUBREL in der ursprünglichen Empfangsreihenfolge und mit denselben Paketkennungen. Ein aus der alten Verbindung zwischengespeichertes QoS‑2-Paket wurde zugestellt, obwohl das zweite CONNACK ohne Ablaufwert wieder den lokal angeforderten Wert `0` wirksam machte.
 
+Schritt 3 ist umgesetzt. In der isolierten Windows-Instanz mit Symcon 9.0 blieben Platzhalter und gemeinsame Abonnements bei entsprechenden CONNACK-Einschränkungen lokal nachvollziehbar. Auf dem TCP-Stream erschien nur der unterstützte Filter. Ein SUBACK mit höherem als dem angeforderten QoS führte zu DISCONNECT mit `0x82`. Ein ungültiges Längenfeld führte zu `0x81`. Bei einem Broker-Paketlimit von zwei Byte schloss der Socket die Verbindung direkt. Die Wiederverbindung, die lokale Windows-Testgruppe mit Mosquitto 2.1.4 und die Go-Tests bestanden. Die Transportprogramme wurden für Windows x64 sowie Linux x64, ARM64 und ARMHF neu gebaut.
+
 ## Entwicklung und Prüfung
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Die lokale Testgruppe startet über `php tests/run.php`. Unter Windows x64 und ARM-Linux umfasst sie einen Download und einen echten Broker auf dynamisch zugewiesenen Loopback-Ports. Die offiziellen SymconStubs werden für die Modulstruktur und die Strict-Schnittstelle genutzt.

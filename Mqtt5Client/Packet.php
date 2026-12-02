@@ -6,6 +6,8 @@ namespace Burki24\MosquittoBroker\Mqtt5;
 
 use RuntimeException;
 
+require_once __DIR__ . '/ProtocolError.php';
+
 final class Packet
 {
     public const LIMIT = 1048576;
@@ -170,7 +172,7 @@ final class Packet
             $id = $properties->variableNumber();
             [$name, $type] = self::PROPERTIES[$id] ?? ['', ''];
             if (!in_array($name, $allowed, true) || (isset($result[$name]) && !in_array($type, ['pair', 'varint'], true))) {
-                throw new RuntimeException('The broker returned invalid MQTT properties.');
+                throw new ProtocolError('The broker returned invalid MQTT properties.');
             }
             $value = match ($type) {
                 'byte'   => $properties->byte(),
@@ -181,6 +183,11 @@ final class Packet
                 'varint' => $properties->variableNumber(),
                 'pair'   => [$properties->readField(true), $properties->readField(true)]
             };
+            if (($type === 'byte' && $value > 1)
+                || (in_array($name, ['ReceiveMaximum', 'MaximumPacketSize', 'SubscriptionIdentifiers'], true) && $value === 0)
+                || ($name === 'ResponseTopic' && !self::isTopic($value, false))) {
+                throw new ProtocolError('The broker returned invalid MQTT properties.');
+            }
             if (in_array($type, ['pair', 'varint'], true)) {
                 $result[$name][] = $value;
             } else {
@@ -228,7 +235,7 @@ final class Packet
     {
         $value = $this->read($this->short());
         if ($utf8 && !self::isUtf8($value)) {
-            throw new RuntimeException('The broker sent an invalid MQTT string.');
+            throw new ProtocolError('The broker sent an invalid MQTT string.', 0x81);
         }
         return $value;
     }
@@ -300,13 +307,13 @@ final class Packet
                 break;
             }
         }
-        throw new RuntimeException('The broker sent an invalid MQTT length.');
+        throw new ProtocolError('The broker sent an invalid MQTT length.', 0x81);
     }
 
     private function read(int $length): string
     {
         if ($length > strlen($this->data) - $this->offset) {
-            throw new RuntimeException('The broker sent an incomplete MQTT packet.');
+            throw new ProtocolError('The broker sent an incomplete MQTT packet.', 0x81);
         }
         $value = substr($this->data, $this->offset, $length);
         $this->offset += $length;

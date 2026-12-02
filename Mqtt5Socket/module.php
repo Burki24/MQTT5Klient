@@ -72,7 +72,7 @@ class MQTT5Socket extends IPSModuleStrict
                 $this->ApplyChanges();
             } elseif ($Message === IPS_KERNELSHUTDOWN) {
                 $this->SetTimerInterval('TransportTick', 0);
-                $this->withWorker(fn () => $this->disconnect($this->mayDisconnectGracefully()), 5000);
+                $this->withWorker(fn () => $this->disconnect($this->mayDisconnectGracefully() ? Packet::NORMAL_DISCONNECT : ''), 5000);
             }
         }, true, ['SymconMeldung' => $Message]);
     }
@@ -127,7 +127,7 @@ class MQTT5Socket extends IPSModuleStrict
         $this->withWorker(function (): void
         {
             $this->SetTimerInterval('TransportTick', 0);
-            $this->disconnect($this->mayDisconnectGracefully());
+            $this->disconnect($this->mayDisconnectGracefully() ? Packet::NORMAL_DISCONNECT : '');
             $this->SetStatus(IS_INACTIVE);
             $this->SetBuffer('RetryAfter', '0');
             $this->notify('Close');
@@ -198,7 +198,7 @@ class MQTT5Socket extends IPSModuleStrict
                     $this->SetBuffer('LastTick', (string) time());
                     $reply = $this->notify('Tick', $token);
                     if (!$this->handleReply($worker, $reply)) {
-                        $this->retry($token, graceful: ($reply['Graceful'] ?? false) === true);
+                        $this->retry($token, reply: $reply);
                         return;
                     }
                 }
@@ -218,6 +218,11 @@ class MQTT5Socket extends IPSModuleStrict
                     return;
                 }
                 if ($status !== 200 && $status !== 204) {
+                    if ($token !== '' && in_array($wire, ['packet-size', 'packet-length'], true)) {
+                        $reply = $this->notify('FrameError', $token, ['Reason' => $wire === 'packet-size' ? 0x95 : 0x81]);
+                        $this->retry($token, reply: $reply);
+                        return;
+                    }
                     throw new RuntimeException(match ($wire) {
                         'tcp-open'      => 'The TCP connection to the MQTT broker could not be opened.',
                         'tls-open'      => 'The TLS connection to the MQTT broker could not be established.',
@@ -243,8 +248,9 @@ class MQTT5Socket extends IPSModuleStrict
                     return;
                 }
                 $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Vollständiges MQTT-Paket an den Splitter übergeben.', ['PaketBytes' => strlen($wire)]);
-                if (!$this->handleReply($worker, $this->notify('Frame', $token, ['Buffer' => bin2hex($wire)]), $token)) {
-                    $this->retry($token);
+                $reply = $this->notify('Frame', $token, ['Buffer' => bin2hex($wire)]);
+                if (!$this->handleReply($worker, $reply, $token)) {
+                    $this->retry($token, reply: $reply);
                     return;
                 }
             } while (hrtime(true) < $deadline);
@@ -309,9 +315,12 @@ class MQTT5Socket extends IPSModuleStrict
         }
     }
 
-    private function retry(string $token, ?string $error = null, int $status = IS_INACTIVE, bool $graceful = false): void
+    private function retry(string $token, ?string $error = null, int $status = IS_INACTIVE, array $reply = []): void
     {
-        $this->disconnect($graceful);
+        $wire = $reply['DisconnectPacket'] ?? '';
+        $packet = is_string($wire) && preg_match('/\Ae001[89a-f][0-9a-f]\z/', $wire) === 1
+            ? hex2bin($wire) : (($reply['Graceful'] ?? false) === true ? Packet::NORMAL_DISCONNECT : '');
+        $this->disconnect($packet);
         $this->SetStatus($status);
         $this->SetBuffer('RetryAfter', (string) (time() + self::RETRY_SECONDS));
         $this->SetTimerInterval('TransportTick', self::CONNECT_INTERVAL);
@@ -339,14 +348,14 @@ class MQTT5Socket extends IPSModuleStrict
         return $token !== '' && ($this->notify('Disconnect', $token)['Graceful'] ?? false) === true;
     }
 
-    private function disconnect(bool $graceful = false): void
+    private function disconnect(string $packet = ''): void
     {
         $worker = $this->worker();
         $this->SetBuffer('Worker', '');
         $this->locked(fn () => $this->clearQueue());
         if ($worker !== null) {
             try {
-                Transport::request($worker, '/stop', $graceful ? Packet::NORMAL_DISCONNECT : '');
+                Transport::request($worker, '/stop', $packet);
             } catch (RuntimeException) {
                 // A former worker exits automatically when its control socket is no longer polled.
             }

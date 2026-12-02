@@ -9,6 +9,8 @@ Der MQTT‑5-Klient sendet und empfängt Nachrichten in Symcon ab 9.0. Die Insta
 3. Füge unter **Abonnements** je Topic-Filter eine Zeile hinzu und wähle QoS 0, 1 oder 2. Der Filter `beispiel` empfängt nur Nachrichten auf genau diesem Topic. Mit `beispiel/#` empfängst du auch dessen Untertopics. Ein führender Schrägstrich gehört zum Topic und muss mit den gesendeten Topics übereinstimmen. **Eigene Nachrichten ausblenden** aktiviert die MQTT‑5-Option *No Local* für dieses Abonnement.
 4. Aktiviere den Klienten und übernimm die Änderungen. Die Variable **Verbindung** zeigt den aktuellen Sitzungsstatus. Nach einer Unterbrechung startet der Socket die Verbindung erneut. Die Variablen **Letzte Unterbrechung** und **Grund der letzten Unterbrechung** zeigen Zeitpunkt und Ursache des letzten Ausfalls einer laufenden Sitzung auch nach der Wiederverbindung.
 
+Meldet der Broker, dass er Platzhalter (`+` und `#`) oder gemeinsame Abonnements (`$share/…`) nicht unterstützt, überspringt der Klient die betroffenen Filter. Die übrigen Abonnements werden eingerichtet. In **Abo-Bestätigungen** steht für übersprungene Filter der Grundcode `0xA2` oder `0x9E`. Bei einem entsprechenden Aufruf aus einem Skript wird der Filter mit einer Fehlermeldung abgelehnt.
+
 ### Sitzungen nach Verbindungsabbrüchen fortsetzen
 
 Unter **Gewünschte Sitzungsdauer nach Trennung in Sekunden** steht standardmäßig `0`. Damit fordert der Klient an, die Sitzung beim Trennen zu beenden. Beim Wiederverbinden abonniert er dann neu. Trage beispielsweise `60` Sekunden ein, um eine Sitzung über eine kurze Unterbrechung hinweg fortsetzen zu können. Kündigt der Broker beim Verbindungsaufbau eine eigene Sitzungsdauer an, gilt sein Wert auch bei lokal eingestellter `0`. Verwende für jede gleichzeitig genutzte Klienteninstanz eine eigene Client-ID.
@@ -86,6 +88,8 @@ Der Klient hält bis zu 512 Broker-Bestätigungen und 512 Abbrüche im Instanzpu
 Der Empfang unterstützt MQTT-Pakete bis 1 MiB. Der I/O-Sendepuffer nimmt insgesamt bis zu 240 KiB MQTT-Paketdaten auf. Die MQTT-Zugangsdaten sind Bestandteil der Instanzeinstellungen und damit der Datensicherung.
 
 Das vom Broker in CONNACK angekündigte Paketlimit gilt pro ausgehendem MQTT-Paket und wird bei jeder Verbindung neu ausgehandelt. Überschreitet ein Sendeauftrag oder eine Änderung der Abonnements das Limit, meldet der Klient den Fehler. Passt ein erforderliches Steuerpaket oder ein Paket aus der bisherigen Sitzung nicht in das Limit, schließt der Klient die Verbindung. Passt bei einem geplanten Verbindungsende selbst das zwei Byte lange MQTT-DISCONNECT nicht, schließt der Socket die TCP- oder TLS-Verbindung direkt. Der Broker kann dann den Last Will veröffentlichen. [MQTT-5-Spezifikation](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
+
+Erkennt der Klient ein ungültiges MQTT-Paket, zeigt **Verbindung** den Fehler mit MQTT-Grundcode. Der Socket sendet den Grund per `DISCONNECT`, sofern die Verbindung noch offen ist und das Paket in das Broker-Limit passt. Anschließend versucht er, die Verbindung wieder aufzubauen. Eine gültige Ablehnung einer Nachricht oder eines Abonnements bleibt als Ergebnis des jeweiligen Auftrags abrufbar.
 
 ## Lizenz
 

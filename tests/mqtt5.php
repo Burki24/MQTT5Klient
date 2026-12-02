@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Burki24\MosquittoBroker\BridgeConfiguration;
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
+use Burki24\MosquittoBroker\Mqtt5\ProtocolError;
 use Burki24\MosquittoBroker\Mqtt5\Session;
 use Burki24\MosquittoBroker\Mqtt5\Transport;
 use Burki24\MosquittoBroker\Mqtt5\TransportRequirement;
@@ -126,6 +127,70 @@ function checkMqtt5Protocol(): void
     } catch (RuntimeException $error) {
         check($error->getCode() === 0x87, 'The MQTT 5 login reason code was discarded.');
     }
+}
+
+function checkMqtt5InboundValidation(): void
+{
+    $state = [
+        'phase'  => 'connecting', 'identifier' => 0, 'keepAlive' => 30, 'ping' => 0,
+        'limits' => [], 'subscribe' => [], 'incoming' => [], 'outgoing' => []
+    ];
+    $reject = static function (Session $session, int $header, string $body, int $reason, string $label): void
+    {
+        try {
+            $session->receive($header, new Packet($body));
+            check(false, 'The client accepted ' . $label . '.');
+        } catch (ProtocolError $error) {
+            check($error->getCode() === $reason, 'Unexpected protocol reason for ' . $label . '.');
+        }
+    };
+    foreach ([
+        "\0\0\x02\x24\x02", "\0\0\x02\x28\x02", "\0\0\x02\x25\xff",
+        "\0\0\x02\x29\x02", "\0\0\x02\x2a\x02", "\0\0\x03\x21\0\0", "\0\x01\0"
+    ] as $body) {
+        $reject(new Session($state), 0x20, $body, 0x82, 'an invalid CONNACK value');
+    }
+    $session = new Session($state);
+    $session->receive(0x20, new Packet("\0\0\0"));
+    $session->subscribe([['Topic' => 'exact', 'QoS' => 0]]);
+    $session->unsubscribe(['exact']);
+    $session->publish('exact', '', 1, false, []);
+    foreach ([
+        [0x90, "\0\x01\0\x01", 0x82, 'a SUBACK above the requested QoS'],
+        [0x90, "\0\x01\0\x11", 0x82, 'an UNSUBACK-only reason in SUBACK'],
+        [0x90, "\0\x01\0\0\0", 0x82, 'a SUBACK with too many results'],
+        [0xb0, "\0\x02\0\x97", 0x82, 'a reason not defined for UNSUBACK'],
+        [0x40, "\0\x03\x92", 0x82, 'a PUBCOMP-only reason in PUBACK'],
+        [0x40, "\0\x03\0\0\0", 0x82, 'trailing bytes in a PUBACK'],
+        [0x40, "\0\0", 0x82, 'a zero Packet Identifier'],
+        [0x50, "\0\x03", 0x82, 'a QoS 2 acknowledgement for a QoS 1 publication'],
+        [0x40, "\0\x04", 0x82, 'an acknowledgement for an unknown publication'],
+        [0x62, "\0\x04\x87", 0x82, 'a reason not defined for PUBREL'],
+        [0x70, "\0\x03\x10", 0x82, 'a PUBREC-only reason in PUBCOMP'],
+        [0xe0, "\x04", 0x82, 'a client-only DISCONNECT reason'],
+        [0xe0, "\0\x05\x11\0\0\0\x01", 0x82, 'a server DISCONNECT carrying Session Expiry Interval'],
+        [0xd1, '', 0x81, 'fixed header flags on PINGRESP'],
+        [0x3e, '', 0x81, 'reserved QoS in PUBLISH'],
+        [0x30, "\0\x01t\x02\x01\x02", 0x82, 'a Payload Format Indicator outside 0 and 1'],
+        [0x30, "\0\x01t\x02\x0b\0", 0x82, 'a zero Subscription Identifier'],
+        [0x30, "\0\x01t\x02\x01\x01\xff", 0x99, 'binary payload advertised as UTF-8'],
+        [0x30, "\0\x01t\x03\x23\0\x01", 0x94, 'a Topic Alias when none was negotiated'],
+        [0x30, "\0\x01\0\0", 0x81, 'a zero byte in the Topic Name']
+    ] as [$header, $body, $reason, $label]) {
+        $reject($session, $header, $body, $reason, $label);
+    }
+    check(
+        $session->receive(0x90, new Packet("\0\x01\0\0"))['subscriptions'] === [['Topic' => 'exact', 'ReasonCode' => 0]],
+        'An invalid response must not consume the pending subscription.'
+    );
+    check(
+        $session->receive(0xb0, new Packet("\0\x02\0\x11"))['subscriptions'] === [['Topic' => 'exact', 'ReasonCode' => 0x11]],
+        'No subscription existed is valid only for UNSUBACK.'
+    );
+    check(
+        $session->receive(0x40, new Packet("\0\x03\x97"))['publication']['ReasonCode'] === 0x97,
+        'A valid negative PUBACK must remain a per-message rejection.'
+    );
 }
 
 function checkMqtt5PacketLimits(): void
@@ -433,6 +498,52 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
             'The keepalive must send PINGREQ only if both bytes fit.'
         );
     }
+
+    IPS_SetProperty($instance, 'Subscriptions', '[{"Topic":"exact","QoS":2},{"Topic":"wild/#","QoS":1},{"Topic":"$share/team/shared","QoS":0}]');
+    $client->ApplyChanges();
+    $transport('Open', token: 'capabilities');
+    $limitedConnack = Packet::frame(0x20, "\0\0\x06\x24\0\x28\0\x2a\0");
+    $response = $transport('Frame', $limitedConnack, 'capabilities');
+    $expected = Packet::frame(0x82, "\0\x01\0" . Packet::field('exact', true) . "\x02");
+    check(
+        ($response['Buffer'] ?? '') === bin2hex($expected) && statusIs($instance, IS_ACTIVE),
+        'The client must subscribe to the exact filter without sending unsupported filters or lowering the requested QoS.'
+    );
+    $transport('Frame', "\x90\x04\0\x01\0\0", 'capabilities');
+    $subscriptionResult = IPS_GetObjectIDByIdent('SubscriptionsResult', $instance);
+    check(json_decode(GetValue($subscriptionResult), true) === [
+        ['Topic' => 'wild/#', 'ReasonCode' => 0xa2],
+        ['Topic' => '$share/team/shared', 'ReasonCode' => 0x9e],
+        ['Topic' => 'exact', 'ReasonCode' => 0]
+    ], 'Skipped filters and successful broker acknowledgements must both be visible.');
+    foreach (['wild/+' => 0xa2, '$share/team/runtime' => 0x9e] as $topic => $reason) {
+        $count = count($client->outbound);
+        try {
+            $client->Subscribe($topic, 1);
+            check(false, 'An unsupported script subscription must fail before transmission.');
+        } catch (RuntimeException $error) {
+            check(
+                $error->getCode() === $reason && count($client->outbound) === $count && statusIs($instance, IS_ACTIVE),
+                'An unsupported filter must return its reason and preserve the connection.'
+            );
+        }
+    }
+    $runtime = $client->Subscribe('runtime/exact', 0);
+    $reply = $transport('Frame', Packet::frame(0x90, pack('n', $runtime) . "\0\x01"), 'capabilities');
+    check(
+        $reply === ['Close' => true, 'DisconnectPacket' => 'e00182']
+        && $client->GetSubscriptionConfirmation($runtime) === [] && statusIs($instance, IS_INACTIVE),
+        'An invalid SUBACK must disconnect with Protocol Error and must not confirm the requested subscription.'
+    );
+
+    IPS_SetProperty($instance, 'Subscriptions', '[]');
+    $client->ApplyChanges();
+    $transport('Open', token: 'protocol-limit');
+    $transport('Frame', "\x20\x08\0\0\x05\x27\0\0\0\x02", 'protocol-limit');
+    check(
+        $transport('Frame', "\xd1\0", 'protocol-limit') === ['Close' => true],
+        'The protocol error reply must respect the broker packet size limit.'
+    );
 }
 
 function checkMqtt5PersistentSession(string $modulePath, string $libraryId): void

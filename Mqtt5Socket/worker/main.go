@@ -193,6 +193,10 @@ func (t *transport) connect(config configuration) {
 		wire, cause := readFrame(reader)
 		t.incoming <- frame{wire, cause}
 		if cause != "" {
+			// Leave the socket open briefly so the controller can send the MQTT error before closing.
+			if cause == "packet-length" || cause == "packet-size" {
+				<-t.stop
+			}
 			return
 		}
 	}
@@ -272,9 +276,10 @@ func (t *transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/hold", "/release":
 		t.acknowledge(w, r)
 	case "/stop":
-		wire, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2))
+		wire, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 3))
 		status := http.StatusNoContent
-		if err == nil && bytes.Equal(wire, []byte{0xe0, 0x00}) {
+		if err == nil && (bytes.Equal(wire, []byte{0xe0, 0x00}) ||
+			(len(wire) == 3 && wire[0] == 0xe0 && wire[1] == 1 && wire[2] >= 0x80)) {
 			done := make(chan bool, 1)
 			timer := time.NewTimer(250 * time.Millisecond)
 			defer timer.Stop()
