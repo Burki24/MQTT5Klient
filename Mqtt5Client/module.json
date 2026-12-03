@@ -4,7 +4,7 @@
     "type": 2,
     "vendor": "Burkhard Kneiseler",
     "aliases": [],
-    "url": "https://mosquitto.org/",
+    "url": "https://github.com/Burki24/MQTT5Klient",
     "parentRequirements": [
         "{ABBADD64-766E-4533-9A67-E6A417D22F4B}"
     ],
