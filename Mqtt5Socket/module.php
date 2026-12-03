@@ -39,6 +39,8 @@ class MQTT5Socket extends IPSModuleStrict
             $this->RegisterPropertyString('Host', '');
             $this->RegisterPropertyInteger('Port', 1883);
             $this->RegisterPropertyBoolean('FollowServerReference', false);
+            $this->RegisterPropertyBoolean('UseWebSocket', false);
+            $this->RegisterPropertyString('WebSocketPath', '/mqtt');
             $this->RegisterPropertyBoolean('UseTLS', false);
             $this->RegisterPropertyBoolean('VerifyPeer', true);
             $this->RegisterPropertyBoolean('VerifyHost', true);
@@ -146,6 +148,7 @@ class MQTT5Socket extends IPSModuleStrict
                     return;
                 }
                 $broker = $this->configuredBroker();
+                $this->webSocketPath();
                 $this->tlsSettings($broker['Host']);
                 if ($this->ReadAttributeString('PermanentBroker') !== '' && $this->permanentBroker($broker) === null) {
                     $this->WriteAttributeString('PermanentBroker', '');
@@ -190,6 +193,19 @@ class MQTT5Socket extends IPSModuleStrict
             throw new TransportRequirement('MQTT TLS client certificates require the PHP OpenSSL key functions.', TransportRequirement::OPENSSL);
         }
         return $tls;
+    }
+
+    private function webSocketPath(): string
+    {
+        if (!$this->ReadPropertyBoolean('UseWebSocket')) {
+            return '';
+        }
+        $path = $this->ReadPropertyString('WebSocketPath');
+        if (strlen($path) > 2048 || preg_match('~\A/(?!/)[\x21-\x7e]*\z~', $path) !== 1
+            || strpbrk($path, '#\\') !== false || preg_match('/%(?![0-9a-f]{2})/i', $path) === 1) {
+            throw new RuntimeException('Enter a WebSocket path starting with a slash, such as /mqtt.');
+        }
+        return $path;
     }
 
     private function transportTick(): void
@@ -245,6 +261,7 @@ class MQTT5Socket extends IPSModuleStrict
                     throw new RuntimeException(match ($wire) {
                         'tcp-open'      => 'The TCP connection to the MQTT broker could not be opened.',
                         'tls-open'      => 'The TLS connection to the MQTT broker could not be established.',
+                        'websocket-open'=> 'The MQTT broker did not accept the WebSocket upgrade with the mqtt subprotocol.',
                         'tcp-closed'    => 'The TCP connection to the MQTT broker was closed.',
                         'packet-size'   => 'The MQTT packet exceeds the client limit of 1 MiB.',
                         'packet-length' => 'The broker sent an invalid MQTT length.',
@@ -287,8 +304,10 @@ class MQTT5Socket extends IPSModuleStrict
         $route = $this->redirectRoute();
         $broker = $route['Target'] ?? $this->permanentBroker($configured) ?? $configured;
         $tls = $this->tlsSettings($broker['Host']);
+        $path = $this->webSocketPath();
         $address = $broker['Address'];
-        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Verbindung zum MQTT-Broker wird geöffnet.', ['Ziel' => $address, 'Transport' => $tls === null ? 'TCP' : 'TLS']);
+        $protocol = $path === '' ? ($tls === null ? 'TCP' : 'TLS') : ($tls === null ? 'WS' : 'WSS');
+        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Verbindung zum MQTT-Broker wird geöffnet.', ['Ziel' => $address, 'Transport' => $protocol]);
         if (isset($tls['CertificateFile'])) {
             $tls['Certificate'] = @file_get_contents($tls['CertificateFile'], false, null, 0, 128 * 1024);
             $keyFile = $tls['KeyFile'] ?? $tls['CertificateFile'];
@@ -301,7 +320,7 @@ class MQTT5Socket extends IPSModuleStrict
             $tls['Key'] = $privateKey;
             unset($tls['CertificateFile'], $tls['KeyFile']);
         }
-        $worker = Transport::start($address, $tls, IPS_GetKernelDir());
+        $worker = Transport::start($address, $tls, IPS_GetKernelDir(), $path);
         $this->SetBuffer('Worker', json_encode([...$worker, 'Endpoint' => $address], JSON_THROW_ON_ERROR));
     }
 
@@ -418,7 +437,9 @@ class MQTT5Socket extends IPSModuleStrict
 
     private function brokerOrigin(array $configured): string
     {
-        return ($this->ReadPropertyBoolean('UseTLS') ? 'tls:' : 'tcp:') . $configured['Address'];
+        $origin = ($this->ReadPropertyBoolean('UseTLS') ? 'tls:' : 'tcp:') . $configured['Address'];
+        $path = $this->webSocketPath();
+        return $path === '' ? $origin : $origin . '/' . hash('sha256', $path);
     }
 
     private function confirmPermanentBroker(string $address): void

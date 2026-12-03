@@ -49,6 +49,8 @@
             "Enter an MQTT session expiry interval between 0 and 2147483647 seconds.": "Bitte eine Sitzungsdauer von 0 bis 2147483647 Sekunden eingeben.",
             "Username": "Benutzername",
             "MQTT authentication": "MQTT-Anmeldung",
+            "The MQTT broker did not accept the WebSocket upgrade with the mqtt subprotocol.": "Der MQTT-Broker hat den WebSocket-Aufbau mit dem Subprotokoll mqtt abgelehnt.",
+            "Enter a WebSocket path starting with a slash, such as /mqtt.": "Bitte einen WebSocket-Pfad mit führendem Schrägstrich eingeben, beispielsweise /mqtt.",
             "The MQTT broker requested a redirection.": "Der MQTT-Broker hat eine Umleitung angefordert.",
             "Following MQTT broker redirections is disabled.": "Das Folgen von MQTT-Broker-Umleitungen ist deaktiviert.",
             "The MQTT broker did not provide a usable redirect target.": "Der MQTT-Broker hat kein verwendbares Umleitungsziel angegeben.",

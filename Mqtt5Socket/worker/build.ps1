@@ -34,6 +34,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Go installation path is unavailable.' }
     Copy-Item -LiteralPath (Join-Path $goRoot 'LICENSE') -Destination (Join-Path $output 'GO-LICENSE')
     Copy-Item -LiteralPath (Join-Path $goRoot 'PATENTS') -Destination (Join-Path $output 'GO-PATENTS')
+    $webSocketModule = & $goCommand list -m -f '{{.Dir}}' github.com/coder/websocket
+    if ($LASTEXITCODE -ne 0) { throw 'WebSocket module path is unavailable.' }
+    Copy-Item -LiteralPath (Join-Path $webSocketModule 'LICENSE.txt') -Destination (Join-Path $output 'CODER-WEBSOCKET-LICENSE')
 } finally {
     Pop-Location
     foreach ($variable in $variables) {

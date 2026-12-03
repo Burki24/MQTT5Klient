@@ -1,6 +1,6 @@
 # MQTT 5 Socket
 
-Der **MQTT 5 Socket** ist die I/O-Instanz für einen [MQTT 5 Client](../Mqtt5Client/README.md) ab Symcon 9.0. Er öffnet die TCP- oder TLS-Verbindung zum Broker und stellt sie nach einer Unterbrechung automatisch wieder her.
+Der **MQTT 5 Socket** ist die I/O-Instanz für einen [MQTT 5 Client](../Mqtt5Client/README.md) ab Symcon 9.0. Er verbindet sich über TCP, TLS, WS oder WSS mit dem Broker und stellt die Verbindung nach einer Unterbrechung automatisch wieder her.
 
 Die Bibliothek bringt den Transportprozess für Windows x64 und für Linux x64, ARM64 und ARMv7 mit. Symcon startet ihn automatisch und verarbeitet MQTT-Nachrichten in kurzen Timeraufrufen. Beim Neuverbinden gelten die zuletzt angewendeten Einstellungen.
 
@@ -9,21 +9,28 @@ Die Bibliothek bringt den Transportprozess für Windows x64 und für Linux x64, 
 1. Wähle im **MQTT 5 Client** einen **MQTT 5 Socket** als Gateway. Verwende pro Klient eine eigene Socket-Instanz.
 2. Trage die Adresse und den Port des Brokers ein. Für einen Broker auf demselben Rechner sind `127.0.0.1` und `1883` üblich.
 3. Aktiviere TLS, wenn der Broker TLS verwendet. Lass die Zertifikats- und Hostnamenprüfung aktiv. Für eine eigene Zertifizierungsstelle oder ein Klient-Zertifikat kannst du absolute Pfade zu lokal lesbaren PEM-Dateien eintragen. Das TLS-Schlüsselpasswort gehört in den Socket. MQTT-Benutzername und Passwort gehören in den Klienten.
-4. Aktiviere den Socket und übernimm die Änderungen. Die Instanz zeigt bei bestehender TCP- oder TLS-Verbindung den Status **Aktiv**. Den Status der MQTT-Anmeldung und Abonnements zeigt der verbundene **MQTT 5 Client**.
+4. Aktiviere den Socket und übernimm die Änderungen. Die Instanz zeigt bei bestehender Transportverbindung den Status **Aktiv**. Den Status der MQTT-Anmeldung und Abonnements zeigt der verbundene **MQTT 5 Client**.
 
 Dateien für TLS werden im Vollbackup erfasst, wenn sie im Symcon-Datenordner liegen.
 
 Die Instanzkonfiguration zeigt fehlende Transportvoraussetzungen direkt im Status an. Sobald die gemeldete Voraussetzung erfüllt ist, übernimm die Einstellungen erneut. Bei einem vorübergehenden Verbindungsfehler versucht der Socket die Verbindung automatisch wiederherzustellen.
 
+## WebSocket und WSS
+
+Trage den Host und den **WebSocket-Port des Brokers** in die Felder **Broker-Host** und **Broker-Port** ein. Aktiviere **WebSocket verwenden** und übernimm den Pfad des Brokers. Die Voreinstellung ist `/mqtt`. Für WSS aktiviere zusätzlich **TLS verwenden**. Die Zertifikatsprüfung und ein gegebenenfalls eingerichtetes Klient-Zertifikat gelten auch für WSS.
+
+Der Broker braucht einen WebSocket-Listener mit dem Subprotokoll `mqtt`. Schlägt der Verbindungsaufbau fehl, zeigt **Verbindung** im Klienten an, ob bereits die TLS-Verbindung oder erst der WebSocket-Aufbau gescheitert ist. [MQTT‑5-Spezifikation, Abschnitt 6](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
+
 ## Broker-Umleitungen
 
-Aktiviere **Broker-Umleitungen folgen**, wenn der konfigurierte Broker andere Broker als Verbindungsziel vorgeben darf. Diese Option ist standardmäßig aus. Der Klient verwendet am Ziel dieselben MQTT-Zugangsdaten. Der Socket übernimmt die TLS-Einstellungen und wendet die aktivierte Hostnamenprüfung auf den Zielhost an.
+Aktiviere **Broker-Umleitungen folgen**, wenn der konfigurierte Broker andere Broker als Verbindungsziel vorgeben darf. Diese Option ist standardmäßig aus. Der Klient verwendet am Ziel dieselben MQTT-Zugangsdaten. Der Socket übernimmt die TLS-Einstellungen und den WebSocket-Pfad und wendet die aktivierte Hostnamenprüfung auf den Zielhost an.
 
 Der Broker kann eine Umleitung beim Anmelden (`CONNACK`) oder beim Trennen einer laufenden Sitzung (`DISCONNECT`) vorgeben. Aus der Server Reference wählt der Socket die erste gültige, bisher unbesuchte Adresse. Er akzeptiert Hostnamen und IP-Adressen mit optionalem Port, bei IPv6 beispielsweise `[2001:db8::1]:8883`. Ohne Port übernimmt er den Port der aktuellen Verbindung. Er folgt höchstens fünf Umleitungen pro Kette. [MQTT‑5-Spezifikation, Abschnitt 4.11](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
 
-Bei `0x9C` bleibt die Umleitung vorübergehend, auch wenn weitere Ziele in der Kette folgen. Nach einer späteren Unterbrechung versucht der Socket wieder den regulären Broker. Besteht die Kette ausschließlich aus dauerhaften Umleitungen (`0x9D`), merkt sich der Socket das Ziel nach erfolgreicher MQTT-Anmeldung auch über einen Symcon-Neustart hinweg. Um wieder zum ursprünglich eingetragenen Broker zu wechseln, deaktiviere die Option und übernimm die Änderung. Auch eine Änderung von Host, Port oder TLS-Modus setzt die gespeicherte Umleitung zurück.
+Bei `0x9C` bleibt die Umleitung vorübergehend, auch wenn weitere Ziele in der Kette folgen. Nach einer späteren Unterbrechung versucht der Socket wieder den regulären Broker. Besteht die Kette ausschließlich aus dauerhaften Umleitungen (`0x9D`), merkt sich der Socket das Ziel nach erfolgreicher MQTT-Anmeldung auch über einen Symcon-Neustart hinweg. Um wieder zum ursprünglich eingetragenen Broker zu wechseln, deaktiviere die Option und übernimm die Änderung. Änderungen an Host, Port, Transportart oder WebSocket-Pfad setzen die gespeicherte Umleitung ebenfalls zurück.
 
 ## Lizenz
 
 Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LICENSE).
 Für die eingebundene Go-Standardbibliothek gelten die [Go-Lizenz](runtime/GO-LICENSE) und die [Patentfreigabe](runtime/GO-PATENTS).
+Für die eingebundene WebSocket-Bibliothek gilt die [Lizenz von coder/websocket](runtime/CODER-WEBSOCKET-LICENSE).

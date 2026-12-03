@@ -456,6 +456,8 @@ class MQTT5Client extends IPSModuleStrict
                                 'The TCP connection to the MQTT broker was closed.',
                                 'The TCP connection to the MQTT broker could not be opened.',
                                 'The TLS connection to the MQTT broker could not be established.',
+                                'The MQTT broker did not accept the WebSocket upgrade with the mqtt subprotocol.',
+                                'Enter a WebSocket path starting with a slash, such as /mqtt.',
                                 'The MQTT transport could not be started.',
                                 'The MQTT transport executable is unavailable for this platform.',
                                 'The bundled MQTT transport executable is missing or cannot be used.',

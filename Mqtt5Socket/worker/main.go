@@ -30,9 +30,10 @@ const (
 )
 
 type configuration struct {
-	Token   string
-	Address string
-	TLS     *tlsSettings
+	Token         string
+	Address       string
+	TLS           *tlsSettings
+	WebSocketPath string
 }
 
 type tlsSettings struct {
@@ -185,6 +186,15 @@ func (t *transport) connect(config configuration) {
 		}
 		_ = socket.SetDeadline(time.Time{})
 		socket = secure
+	}
+	if config.WebSocketPath != "" {
+		stream, err := openWebSocket(socket, config.Address, config.WebSocketPath, config.TLS != nil)
+		if err != nil {
+			t.start <- "websocket-open"
+			return
+		}
+		defer stream.Close()
+		socket = stream
 	}
 	t.start <- ""
 	go t.write(socket)

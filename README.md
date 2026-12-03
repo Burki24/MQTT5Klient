@@ -20,7 +20,7 @@ Binde die Bibliothek über **Module Control** ein und lege die benötigten Insta
 
 - [Mosquitto Broker](MosquittoBroker/README.md) installiert und verwaltet einen Broker oder übernimmt eine unterstützte Installation auf demselben System. Die Übernahme unter Windows, auf dem Raspberry Pi und unter SymOS umfasst unterstützte TLS-Anschlüsse, weitere MQTT-Listener und native Bridges. In der Konsole lassen sich MQTT-Konten und Topic-Rechte verwalten sowie vorhandene ACL-Dateien importieren.
 - [MQTT 5 Client](Mqtt5Client/README.md) verwaltet die MQTT‑5-Sitzung und den Nachrichtenaustausch mit einem lokalen oder entfernten Broker. Abonnements lassen sich auch aus Skripten ändern. Eine optionale Offline-Nachricht meldet einen Verbindungsabbruch.
-- [MQTT 5 Socket](Mqtt5Socket/README.md) stellt als I/O-Instanz die TCP- oder TLS-Verbindung für den MQTT‑5-Klienten her.
+- [MQTT 5 Socket](Mqtt5Socket/README.md) stellt als I/O-Instanz die Verbindung für den MQTT‑5-Klienten über TCP, TLS, WS oder WSS her.
 
 Die [Änderungshistorie](CHANGELOG.md) listet neue Funktionen.
 

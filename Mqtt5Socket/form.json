@@ -24,6 +24,22 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "WebSocket settings",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "UseWebSocket",
+                    "caption": "Use WebSocket"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "WebSocketPath",
+                    "caption": "WebSocket path"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "TLS settings",
             "items": [
                 {
@@ -68,7 +84,7 @@
         {
             "code": 201,
             "icon": "error",
-            "caption": "Check the MQTT broker host, port and TLS settings."
+            "caption": "Check the MQTT broker host, port and transport settings."
         },
         {
             "code": 202,

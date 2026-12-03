@@ -11,10 +11,10 @@ final class Transport
 {
     private const FAILURE = 'The MQTT transport could not be started.';
 
-    public static function start(string $address, #[SensitiveParameter] ?array $tls, string $kernelDirectory): array
+    public static function start(string $address, #[SensitiveParameter] ?array $tls, string $kernelDirectory, #[SensitiveParameter] string $webSocketPath = ''): array
     {
         $token = bin2hex(random_bytes(32));
-        $input = json_encode(['Token' => $token, 'Address' => $address, 'TLS' => $tls], JSON_THROW_ON_ERROR);
+        $input = json_encode(['Token' => $token, 'Address' => $address, 'TLS' => $tls, 'WebSocketPath' => $webSocketPath], JSON_THROW_ON_ERROR);
         $command = self::workerCommand($kernelDirectory);
         $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
         $process = @proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $null, 'w']], $pipes, null, null, [
