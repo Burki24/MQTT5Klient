@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
@@ -106,9 +107,28 @@ func serve() {
 		WriteTimeout: 2 * time.Second, MaxHeaderBytes: 4096,
 	}
 	server.SetKeepAlivesEnabled(false)
-	go relay.connect(config)
-	go relay.monitor(&server)
-	_ = server.Serve(listener)
+	brokerContext, cancelBroker := context.WithCancel(context.Background())
+	defer cancelBroker()
+	brokerDone := make(chan struct{})
+	go func() {
+		defer close(brokerDone)
+		relay.connect(brokerContext, config)
+	}()
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		_ = server.Serve(listener)
+	}()
+
+	relay.waitForStop(serverDone)
+	cancelBroker()
+	// Let the stop request acknowledge the write and close the broker socket before process exit.
+	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), time.Second)
+	defer cancelShutdown()
+	if server.Shutdown(shutdownContext) != nil {
+		_ = server.Close()
+	}
+	<-brokerDone
 }
 
 type frame struct {
@@ -136,33 +156,40 @@ type transport struct {
 	window   receiveWindow
 }
 
-func (t *transport) monitor(server *http.Server) {
+func (t *transport) waitForStop(serverDone <-chan struct{}) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-t.stop:
-			_ = server.Close()
+			return
+		case <-serverDone:
 			return
 		case <-ticker.C:
 			t.mu.Lock()
 			expired := time.Since(t.lastCall) > idleTimeout
 			t.mu.Unlock()
 			if expired {
-				_ = server.Close()
 				return
 			}
 		}
 	}
 }
 
-func (t *transport) connect(config configuration) {
-	socket, err := net.DialTimeout("tcp", config.Address, connectTimeout)
+func (t *transport) connect(ctx context.Context, config configuration) {
+	dialer := net.Dialer{Timeout: connectTimeout}
+	socket, err := dialer.DialContext(ctx, "tcp", config.Address)
 	if err != nil {
 		t.start <- "tcp-open"
 		return
 	}
-	defer socket.Close()
+	tcp := socket.(*net.TCPConn)
+	closeSocket := sync.OnceFunc(func() { _ = tcp.Close() })
+	stopClosing := context.AfterFunc(ctx, closeSocket)
+	defer func() {
+		stopClosing()
+		closeSocket()
+	}()
 	if config.TLS != nil {
 		options, err := config.TLS.configuration()
 		if err != nil {
@@ -188,7 +215,7 @@ func (t *transport) connect(config configuration) {
 		socket = stream
 	}
 	t.start <- ""
-	go t.write(socket)
+	go t.write(ctx, socket, tcp.CloseWrite)
 	reader := bufio.NewReader(socket)
 	defer close(t.incoming)
 	for {
@@ -196,31 +223,37 @@ func (t *transport) connect(config configuration) {
 		if cause == "" && !t.window.accept(wire) {
 			wire, cause = nil, "receive-maximum"
 		}
-		t.incoming <- frame{wire, cause}
+		select {
+		case t.incoming <- frame{wire, cause}:
+		case <-ctx.Done():
+			return
+		}
 		if cause != "" {
 			// Leave the socket open briefly so the controller can send the MQTT error before closing.
 			if cause != "tcp-closed" {
-				<-t.stop
+				<-ctx.Done()
 			}
 			return
 		}
 	}
 }
 
-func (t *transport) write(socket net.Conn) {
+func (t *transport) write(ctx context.Context, socket net.Conn, closeWrite func() error) {
 	for {
 		select {
 		case frame := <-t.outgoing:
 			_ = socket.SetWriteDeadline(time.Now().Add(connectTimeout))
 			written := t.window.write(socket, frame.wire)
 			if frame.done != nil {
-				frame.done <- written
+				// Queue a TCP FIN after the final MQTT packet has been written.
+				frame.done <- written && closeWrite() == nil
+				return
 			}
 			if !written {
 				_ = socket.Close()
 				return
 			}
-		case <-t.stop:
+		case <-ctx.Done():
 			return
 		}
 	}
