@@ -23,7 +23,12 @@ Der Klient unterstützt QoS 0 bis 2, persistente MQTT-Sitzungen, Topic Aliases, 
 
 ## Umstieg vom bisherigen Paket
 
-Bis Testing 0.58 waren Client und Socket in **Mosquitto Broker** enthalten. Die Modul-GUIDs, Eigenschaften, Datenfluss-IDs und Skriptfunktionen bleiben für MQTT5Klient erhalten. Vor dem Paketwechsel ein vollständiges Symcon-Backup erstellen. Beim lokal geprüften Ablauf wird zuerst die bisherige Library durch **Mosquitto Broker** ersetzt und anschließend **MQTT5Klient** installiert. Die Store-Installation wird vor der Freigabe separat geprüft.
+Bis Testing 0.58 waren Client und Socket in **Mosquitto Broker** enthalten. **MQTT5Klient verwendet für beide Module neue GUIDs.** Lege deshalb beim Umstieg einen neuen **MQTT 5 Client** und einen neuen **MQTT 5 Socket** an. Eine vorhandene Broker-Instanz kann weiterverwendet werden.
+
+1. Erstelle ein Symcon-Vollbackup. Halte die Einstellungen und Instanz-IDs des bisherigen Klienten und Sockets fest. Prüfe, welche Geräte, Skripte und Ereignisse diese Instanzen oder deren Variablen verwenden.
+2. Deaktiviere den bisherigen Klienten und Socket und übernimm die Änderungen. Aktualisiere **Mosquitto Broker** auf die eigenständige Broker-Version (ab Beta 0.59) und installiere anschließend **MQTT5Klient**.
+3. Lege einen neuen **MQTT 5 Client** an und verbinde ihn unter **Gateway** mit einem neuen **MQTT 5 Socket**. Übertrage Host, Port und gegebenenfalls TLS- oder WebSocket-Einstellungen in den Socket. Trage die MQTT-Anmeldung, Client-ID, Abonnements und gegebenenfalls den Last Will im Klienten ein. Aktiviere beide Instanzen und prüfe Anmeldung, Empfang und Versand.
+4. Verbinde die bisherigen Kindinstanzen mit dem neuen Klienten und ändere die Instanz- und Variablen-IDs in Skripten, Ereignissen und Verknüpfungen. Die Skriptfunktionen behalten ihre Namen. Wenn ein Zusatzmodul kompatible Klienten anhand der Modul-GUID auswählt, braucht es Unterstützung für **MQTT5Klient**. Das betrifft zum Beispiel Z2M-Automations. Prüfe vor dem Wechsel, ob deine Version den neuen Klienten als Gateway anbietet. Lösche alte Instanzen erst nach der Prüfung und nur, wenn du ihre Variablen und Archivdaten nicht mehr benötigst.
 
 ## Lizenz
 
