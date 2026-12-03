@@ -96,7 +96,10 @@ function checkMqtt5GracefulTransport(): void
         stream_set_timeout($peer, 3);
         check(Transport::request($worker, '/stop', "\xe0\0")[0] === 204, 'The transport must acknowledge writing a normal DISCONNECT.');
         $worker = null;
+        // The broker may read only after the transport has exited.
+        usleep(10000);
         check(readPacket($peer) === [0xe0, ''], 'The test peer must receive DISCONNECT before the socket closes.');
+        check(fread($peer, 1) === '' && feof($peer), 'The test peer must see the connection close after DISCONNECT.');
     } finally {
         if ($worker !== null) {
             try {
