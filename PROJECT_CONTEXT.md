@@ -40,7 +40,9 @@ Die CI verwendet Symcon_ModuleCI v1.0.0. Lokal führt `php tests/run.php` Protok
 
 ### Lokaler Paketwechsel unter Symcon 9.0
 
-Die Gegenprobe in einer isolierten Windows-Instanz ersetzte die kombinierte Library bei gestopptem Dienst durch Mosquitto Broker und MQTT5Klient. Client und Socket wurden mit ihren bisherigen Modul-GUIDs aus der neuen Library geladen. Beide Objekt-IDs, die Gateway-Verbindung, die ID der Nachrichtenvariable und alle drei Instanzkonfigurationen blieben erhalten. Nach dem Start empfing der Klient die gespeicherte Retain-Nachricht und verarbeitete eine neue QoS‑1-Veröffentlichung. Ein zweiter Lauf startete Symcon zwischen dem Wechsel zu Mosquitto Broker und dem Hinzufügen von MQTT5Klient. Auch nach diesem Zwischenschritt lud MQTT5Klient dieselben Instanzen mit ihrer bisherigen Konfiguration und Verbindung. Die Store-Installation ist noch zu prüfen.
+Eine frühere Gegenprobe mit den Modul-GUIDs des kombinierten Pakets erhielt die Instanzen beim lokalen Austausch der Library. Der Module Store verweigerte das Paket, da mindestens eine Modul-GUID der ursprünglichen Library zugeordnet war. Deshalb verwendet MQTT5Klient jetzt zwei neue Modul-GUIDs. Der Umstieg erfolgt über neue Instanzen und die manuelle Übernahme der Einstellungen. [Anleitung zum Paketwechsel](README.md#umstieg-vom-bisherigen-paket)
+
+Unter Windows mit Symcon 9.0 wurde zuerst das kombinierte Paket durch die eigenständige Broker-Library ersetzt. Der vorhandene Broker startete automatisch. Die bisherigen Client- und Socket-Objekte blieben mit der Nachrichtenvariable erhalten. Nach dem Laden von MQTT5Klient ließen sich neue Instanzen mit den neuen Modul-GUIDs anlegen und verbinden. Mit den übertragenen Einstellungen funktionierten Anmeldung, QoS‑1-Abonnement, Empfang einer gespeicherten Retain-Nachricht sowie Versand und Empfang einer neuen QoS‑1-Nachricht. Passwort-Hashes und Topic-Rechte des Brokers blieben erhalten. Die Paketprüfung im Module Store steht für die neuen GUIDs noch aus.
 
 ## Nachweise aus der kombinierten Bibliothek
 

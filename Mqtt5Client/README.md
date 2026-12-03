@@ -78,7 +78,9 @@ Die vom Transport angenommenen Änderungen überlagern die Abonnements aus der I
 
 ### Bestehende Instanzen umstellen
 
-Öffne die vorhandene Klienteninstanz und wähle unter **Gateway** einen **MQTT 5 Socket**. Wenn du dabei einen neuen Socket anlegst, schlägt Symcon die bisherigen Host-, Port- und TLS-Einstellungen des Klienten vor. Prüfe die Werte, trage bei Bedarf das Passwort des privaten TLS-Schlüssels erneut ein und aktiviere den Socket. MQTT-Zugangsdaten, Client-ID und Abonnements bleiben im Klienten gespeichert.
+Beim Wechsel vom kombinierten Paket **Mosquitto Broker** zu **MQTT5Klient** lege wegen der neuen Modul-GUIDs beide Instanzen neu an. [Anleitung zum Paketwechsel](../README.md#umstieg-vom-bisherigen-paket)
+
+Innerhalb von **MQTT5Klient** kannst du für einen bestehenden Klienten das Gateway wechseln. Öffne die vorhandene Klienteninstanz und wähle unter **Gateway** einen **MQTT 5 Socket**. Wenn du dabei einen neuen Socket anlegst, schlägt Symcon die bisherigen Host-, Port- und TLS-Einstellungen des Klienten vor. Prüfe die Werte, trage bei Bedarf das Passwort des privaten TLS-Schlüssels erneut ein und aktiviere den Socket. MQTT-Zugangsdaten, Client-ID und Abonnements bleiben im Klienten gespeichert.
 
 Wenn deine Installation noch einen nativen **Client Socket** aus einer älteren Entwicklungsversion verwendet, übertrage dessen Verbindungsdaten in den **MQTT 5 Socket**.
 
