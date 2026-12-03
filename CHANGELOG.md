@@ -1,3 +1,9 @@
+# Unveröffentlicht
+
+## Neu
+
+- **Version 1.0** ist die erste Stable-Ausgabe von **MQTT5Klient**. Wer bereits die eigenständige Beta verwendet, kann die vorhandenen Client- und Socket-Instanzen weiterverwenden. [Umstieg vom früheren kombinierten Paket](README.md#umstieg-vom-bisherigen-paket)
+
 # 03.12.2026 - Version 0.62 (Beta)
 
 ## Neu
