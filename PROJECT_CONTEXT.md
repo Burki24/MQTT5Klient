@@ -42,13 +42,19 @@ Die CI verwendet Symcon_ModuleCI v1.0.0. Lokal führt `php tests/run.php` Protok
 
 Eine frühere Gegenprobe mit den Modul-GUIDs des kombinierten Pakets erhielt die Instanzen beim lokalen Austausch der Library. Der Module Store verweigerte das Paket, da mindestens eine Modul-GUID der ursprünglichen Library zugeordnet war. Deshalb verwendet MQTT5Klient jetzt zwei neue Modul-GUIDs. Der Umstieg erfolgt über neue Instanzen und die manuelle Übernahme der Einstellungen. [Anleitung zum Paketwechsel](README.md#umstieg-vom-bisherigen-paket)
 
-Unter Windows mit Symcon 9.0 wurde zuerst das kombinierte Paket durch die eigenständige Broker-Library ersetzt. Der vorhandene Broker startete automatisch. Die bisherigen Client- und Socket-Objekte blieben mit der Nachrichtenvariable erhalten. Nach dem Laden von MQTT5Klient ließen sich neue Instanzen mit den neuen Modul-GUIDs anlegen und verbinden. Mit den übertragenen Einstellungen funktionierten Anmeldung, QoS‑1-Abonnement, Empfang einer gespeicherten Retain-Nachricht sowie Versand und Empfang einer neuen QoS‑1-Nachricht. Passwort-Hashes und Topic-Rechte des Brokers blieben erhalten. Die Paketprüfung im Module Store steht für die neuen GUIDs noch aus.
+Unter Windows mit Symcon 9.0 wurde zuerst das kombinierte Paket durch die eigenständige Broker-Library ersetzt. Der vorhandene Broker startete automatisch. Die bisherigen Client- und Socket-Objekte blieben mit der Nachrichtenvariable erhalten. Nach dem Laden von MQTT5Klient ließen sich neue Instanzen mit den neuen Modul-GUIDs anlegen und verbinden. Mit den übertragenen Einstellungen funktionierten Anmeldung, QoS‑1-Abonnement, Empfang einer gespeicherten Retain-Nachricht sowie Versand und Empfang einer neuen QoS‑1-Nachricht. Passwort-Hashes und Topic-Rechte des Brokers blieben erhalten. Der Module Store akzeptierte die neuen GUIDs und veröffentlichte MQTT5Klient als Beta 0.62.
 
 ### Geordnetes Trennen unter Windows
 
 Der Transport beendet nach dem Schreiben von MQTT-DISCONNECT die Senderichtung der TCP-Verbindung und schließt die Broker-Verbindung vor dem Prozessende. Der lokale HTTP-Server kann die Stoppantwort vor dem Beenden vollständig senden. Im Windows-Loopback-Test mit verzögert lesender Gegenstelle endeten 120 von 120 Stopps mit MQTT-DISCONNECT und geordnetem TCP-Ende. Das bisherige Programm lieferte unter denselben Bedingungen in 48 von 48 Läufen einen TCP-Reset. Auch 32 Stopps mit wartenden eingehenden MQTT-Nachrichten bestanden.
 
 Unter Windows mit Symcon 9.0 und Mosquitto veröffentlichten 14 normale Stopps durch Deaktivieren des Klienten oder des Sockets keinen Last Will. Beim absichtlichen Beenden des Transportprozesses ohne MQTT-DISCONNECT erhielt ein zweiter MQTT‑5-Klient den konfigurierten Last Will.
+
+### Stable-Vorbereitung
+
+Am 03.12.2026 hat Burkhard die Frage zum lokalen Transportprozess und den Zugriffen auf TLS-Dateien und den Sitzungscache mit Michael (Paresy) von Symcon geklärt. Laut Rückmeldung von Burkhard steht dieser Punkt einer Stable-Einreichung von MQTT5Klient nicht im Weg.
+
+Auf einem Raspberry Pi mit Symcon 10.0 lief Beta 0.62 mit bestehendem Mosquitto. Nach einem Neustart von Symcon blieben Client und Socket sowie alle 88 Gateway-Zuordnungen einschließlich des Zigbee2MQTT-Konfigurators erhalten. Der Broker bestätigte das Abonnement erneut und der Client empfing MQTT-Nachrichten. Dieser Lauf gilt als ARM-Praxisnachweis für Stable. Die Prüfung der Mindestversion Symcon 9.0 erfolgte unter Windows. Ein zusätzlicher SymBox-Test ist für diese Freigabe nicht vorgesehen.
 
 ## Nachweise aus der kombinierten Bibliothek
 

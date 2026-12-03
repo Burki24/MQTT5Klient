@@ -1,9 +1,9 @@
-# Unveröffentlicht
+# 03.12.2026 - Version 0.62 (Beta)
 
 ## Neu
 
-- **MQTT5Klient** ist als eigenständige Bibliothek mit **MQTT 5 Client** und **MQTT 5 Socket** vorbereitet. Sie übernimmt den Klientenstand aus Testing 0.58 von Mosquitto Broker.
-- Client und Socket erhalten eigene Modul-GUIDs für die eigenständige Store-Library. Beim Wechsel vom kombinierten Paket werden beide Instanzen neu angelegt. [Anleitung zum Paketwechsel](README.md#umstieg-vom-bisherigen-paket)
+- **MQTT5Klient** ist als eigenständige Bibliothek mit **MQTT 5 Client** und **MQTT 5 Socket** verfügbar. Sie übernimmt den Klientenstand aus Testing 0.58 von Mosquitto Broker.
+- Client und Socket erhalten eigene Modul-GUIDs für die eigenständige Store-Library. **Achtung beim Umstieg.** Wer vom kombinierten Paket wechselt, muss beide Instanzen neu anlegen. [Anleitung zum Paketwechsel](README.md#umstieg-vom-bisherigen-paket)
 
 ## Fixes
 
