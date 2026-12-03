@@ -11,7 +11,7 @@
 
 ## Fixes
 
-- **MQTT 5 Client** und **MQTT 5 Socket** senden PINGREQ bei einer Broker-Vorgabe von einer Sekunde mit Zeitreserve vor Ablauf des Keepalive-Intervalls.
+- **MQTT 5 Client** und **MQTT 5 Socket** senden PINGREQ bei einer Broker-Vorgabe von einer Sekunde mit Zeitreserve vor Ablauf des Keepalive-Intervalls. Der Sendetakt bleibt auch bei verspäteten Broker-Antworten erhalten.
 - **MQTT 5 Client** hält das vom Broker ausgehandelte Paketlimit auch bei Bestätigungen, Keepalive und Sitzungsfortsetzung ein. Wenn ein erforderliches Steuerpaket zu groß ist, meldet der Klient den Grund und schließt die Verbindung.
 - **MQTT 5 Client** übernimmt die vom Broker angekündigte Sitzungsdauer auch bei einer lokal eingestellten Dauer von `0`. Bei der Wiederverbindung setzt er ausstehende QoS‑2-Freigaben in der Reihenfolge fort, in der der Broker die zugehörigen Nachrichten bestätigt hat.
 - **MQTT 5 Client** überspringt Platzhalter und gemeinsame Abonnements, wenn der Broker sie nicht unterstützt. Die betroffenen Filter bleiben im Abonnement-Ergebnis nachvollziehbar.

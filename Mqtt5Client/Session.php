@@ -25,6 +25,12 @@ final class Session
 
     public function __construct(public array $state, public array $incomingAliases = [], public array $outgoingAliases = [])
     {
+        // Ein beim Modulupdate ausstehender PINGREQ bleibt der Verbindung zugeordnet.
+        if (isset($this->state['ping'])) {
+            $sentAt = $this->state['ping'];
+            $this->state['pendingPings'] ??= $sentAt > 0 ? [hrtime(true) / 1e9 - max(0, time() - $sentAt)] : [];
+            unset($this->state['ping']);
+        }
     }
 
     public function receive(int $header, Packet $packet, #[SensitiveParameter] ?string $password = null): array
@@ -432,10 +438,10 @@ final class Session
 
     private function pong(Packet $packet): array
     {
-        if (!$packet->empty() || $this->state['ping'] === 0) {
+        if (!$packet->empty() || ($this->state['pendingPings'] ?? []) === []) {
             throw new ProtocolError('The broker returned an unexpected MQTT keepalive reply.');
         }
-        $this->state['ping'] = 0;
+        array_shift($this->state['pendingPings']);
         return [];
     }
 

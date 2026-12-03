@@ -659,6 +659,31 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
         }
     }
 
+    $token = 'keepalive-delayed-replies';
+    $transport('Open', token: $token);
+    $transport('Frame', "\x20\x06\0\0\x03\x13\0\x01", $token);
+    for ($ping = 0; $ping < 2; $ping++) {
+        $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+        $state['lastSentAt'] = hrtime(true) / 1e9 - 0.75;
+        $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+        check($transport('Tick', token: $token)['Buffer'] === 'c000', 'A delayed PINGRESP must not prevent the next keepalive request.');
+    }
+    check(!isset($transport('Frame', "\xd0\0", $token)['Close']), 'An answer to the oldest pending ping must keep the connection open.');
+    $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+    check(count($state['pendingPings']) === 1, 'One PINGRESP must leave the later request pending.');
+    $state['pendingPings'][0] = hrtime(true) / 1e9 - 11;
+    $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+    check($transport('Tick', token: $token) === ['Close' => true], 'An unanswered ping must time out even after an earlier response arrived.');
+
+    $transport('Open', token: $token);
+    $transport('Frame', "\x20\x06\0\0\x03\x13\0\x01", $token);
+    $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+    unset($state['pendingPings']);
+    $state['ping'] = time();
+    $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+    check(!isset($transport('Frame', "\xd0\0", $token)['Close']), 'An in-flight ping from the previous module version must still accept its answer.');
+    check($transport('Frame', "\xd0\0", $token)['DisconnectPacket'] === 'e00182', 'A second PINGRESP without a request must remain a protocol error.');
+
     IPS_SetProperty($instance, 'Subscriptions', '[{"Topic":"exact","QoS":2},{"Topic":"wild/#","QoS":1},{"Topic":"$share/team/shared","QoS":0}]');
     $client->ApplyChanges();
     $transport('Open', token: 'capabilities');

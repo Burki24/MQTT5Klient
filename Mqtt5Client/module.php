@@ -717,7 +717,7 @@ class MQTT5Client extends IPSModuleStrict
         $session->state['token'] = $token;
         $session->state['socket'] = $socket;
         $session->state['endpoint'] = $endpoint;
-        $session->state['ping'] = 0;
+        $session->state['pendingPings'] = [];
         $session->state['keepAlive'] = self::KEEP_ALIVE;
         $session->state['limits'] = [];
         $session->state['receiveTopicAliasMaximum'] = $this->ReadPropertyInteger('ReceiveTopicAliasMaximum');
@@ -950,7 +950,9 @@ class MQTT5Client extends IPSModuleStrict
         if ($state['phase'] !== 'online') {
             return '';
         }
-        if ($state['ping'] > 0 && $now - $state['ping'] >= self::TIMEOUT) {
+        $monotonicNow = hrtime(true) / 1e9;
+        $oldestPing = $state['pendingPings'][0] ?? null;
+        if ($oldestPing !== null && $monotonicNow - $oldestPing >= self::TIMEOUT) {
             throw new RuntimeException('The broker did not answer the MQTT keepalive.');
         }
         foreach ($state['runtimeOperations'] ?? [] as $since) {
@@ -964,11 +966,11 @@ class MQTT5Client extends IPSModuleStrict
             }
         }
         // Account for the transport polling interval before the broker's deadline.
-        $idle = hrtime(true) / 1e9 - ($state['lastSentAt'] ?? 0);
+        $idle = $monotonicNow - ($state['lastSentAt'] ?? 0);
         $sendAfter = $state['keepAlive'] === 1 ? 0.6 : $state['keepAlive'] - 1.2;
-        if ($state['ping'] === 0 && $state['keepAlive'] > 0 && $idle >= $sendAfter) {
+        if ($state['keepAlive'] > 0 && $idle >= $sendAfter) {
             $packet = $session->outgoing(0xc0);
-            $session->state['ping'] = $now;
+            $session->state['pendingPings'][] = $monotonicNow;
             return $this->replay($session, $packet);
         }
         return $this->replay($session, '');
@@ -1107,7 +1109,7 @@ class MQTT5Client extends IPSModuleStrict
     private function session(): Session
     {
         return new Session(json_decode($this->GetBuffer('Session'), true) ?? [
-            'phase'      => 'offline', 'lastSent' => 0, 'ping' => 0, 'keepAlive' => self::KEEP_ALIVE,
+            'phase'      => 'offline', 'lastSent' => 0, 'pendingPings' => [], 'keepAlive' => self::KEEP_ALIVE,
             'identifier' => 0, 'limits' => [], 'subscribe' => [], 'incoming' => [], 'outgoing' => [], 'token' => ''
         ], $this->readAliases('IncomingTopicAliases'), $this->readAliases('OutgoingTopicAliases'));
     }

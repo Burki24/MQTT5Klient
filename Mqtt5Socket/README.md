@@ -4,7 +4,7 @@ Der **MQTT 5 Socket** ist die I/O-Instanz für einen [MQTT 5 Client](../Mqtt5Cli
 
 Die Bibliothek bringt den Transportprozess für Windows x64 und für Linux x64, ARM64 und ARMv7 mit. Symcon startet ihn automatisch und verarbeitet MQTT-Nachrichten in kurzen Timeraufrufen. Beim Neuverbinden gelten die zuletzt angewendeten Einstellungen.
 
-Gibt der Broker ein Keepalive von einer Sekunde vor, prüft der Socket das PINGREQ-Intervall im laufenden Transporttakt. Die Anpassung erfolgt automatisch.
+Gibt der Broker ein Keepalive von einer Sekunde vor, prüft der Socket das PINGREQ-Intervall im laufenden Transporttakt. Bei verzögerten Broker-Antworten sendet der Klient weiterhin im vereinbarten Intervall. Bleibt eine Antwort zehn Sekunden aus, schließt er die Verbindung.
 
 ## Einrichtung
 
