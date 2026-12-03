@@ -1,12 +1,12 @@
 {
-    "id": "{D8DA7C44-8194-4F67-8678-CF94BBD9C507}",
-    "name": "Mosquitto Broker",
+    "id": "{11D54C31-78C1-40A3-B34C-8C0D8EC121CF}",
+    "name": "MQTT5Klient",
     "author": "Burkhard Kneiseler",
-    "url": "https://mosquitto.org/",
+    "url": "https://github.com/Burki24/MQTT5Klient",
     "compatibility": {
         "version": "9.0"
     },
-    "version": "0.58",
-    "build": 82690358,
-    "date": 1796286804
+    "version": "0.59",
+    "build": 174990154,
+    "date": 1796289268
 }
