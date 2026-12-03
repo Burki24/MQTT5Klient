@@ -495,7 +495,7 @@ class MQTT5Client extends IPSModuleStrict
                     if ($packet !== '') {
                         $this->saveSession($session, $packet);
                     }
-                    return ['Buffer' => bin2hex($packet)];
+                    return ['Buffer' => bin2hex($packet), ...$this->keepAliveTransportOptions($session)];
                 }
                 if ($event === 'FrameError') {
                     throw match ($data['Reason'] ?? 0) {
@@ -655,7 +655,7 @@ class MQTT5Client extends IPSModuleStrict
             $this->DebugFlowWriteValue('PublicationResult', json_encode($event['publication'], JSON_THROW_ON_ERROR), __FUNCTION__, __LINE__, false);
         }
         $message = $event['message'] ?? null;
-        $response = isset($event['connected']) ? ['Connected' => true] : [];
+        $response = isset($event['connected']) ? ['Connected' => true, ...$this->keepAliveTransportOptions($session)] : [];
         $persistent = $session->state['cacheIncoming'] ?? $session->state['expiry'] > 0;
         if (isset($event['hold']) && !$event['duplicate']) {
             if (isset($event['resolvedTopic'])) {
@@ -963,12 +963,21 @@ class MQTT5Client extends IPSModuleStrict
                 throw new RuntimeException('The broker did not confirm an MQTT publication.');
             }
         }
-        if ($state['ping'] === 0 && $state['keepAlive'] > 0 && $now - $state['lastSent'] >= max(1, $state['keepAlive'] - 1)) {
+        // Account for the transport polling interval before the broker's deadline.
+        $idle = hrtime(true) / 1e9 - ($state['lastSentAt'] ?? 0);
+        $sendAfter = $state['keepAlive'] === 1 ? 0.6 : $state['keepAlive'] - 1.2;
+        if ($state['ping'] === 0 && $state['keepAlive'] > 0 && $idle >= $sendAfter) {
             $packet = $session->outgoing(0xc0);
             $session->state['ping'] = $now;
             return $this->replay($session, $packet);
         }
         return $this->replay($session, '');
+    }
+
+    private function keepAliveTransportOptions(Session $session): array
+    {
+        return $session->state['phase'] === 'online' && $session->state['keepAlive'] === 1
+            ? ['FastKeepAlive' => true] : [];
     }
 
     private function authenticationExchange(): ?array
@@ -1074,6 +1083,7 @@ class MQTT5Client extends IPSModuleStrict
     {
         if ($packet !== '') {
             $session->state['lastSent'] = time();
+            $session->state['lastSentAt'] = hrtime(true) / 1e9;
         }
         $this->SetBuffer('Session', json_encode($session->state, JSON_THROW_ON_ERROR));
         // Separate connection buffers keep even maximum-length topics within the Symcon buffer size.

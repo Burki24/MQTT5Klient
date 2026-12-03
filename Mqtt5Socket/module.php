@@ -223,8 +223,9 @@ class MQTT5Socket extends IPSModuleStrict
                 return;
             }
             if ($token !== '') {
-                if (time() !== (int) $this->GetBuffer('LastTick')) {
-                    $this->SetBuffer('LastTick', (string) time());
+                $now = time();
+                if ($this->GetBuffer('FastKeepAlive') === '1' || $now !== (int) $this->GetBuffer('LastTick')) {
+                    $this->SetBuffer('LastTick', (string) $now);
                     $reply = $this->notify('Tick', $token);
                     if (!$this->handleReply($worker, $reply)) {
                         $this->retry($token, reply: $reply);
@@ -328,6 +329,9 @@ class MQTT5Socket extends IPSModuleStrict
     {
         if ($reply === [] || ($reply['Close'] ?? false)) {
             return false;
+        }
+        if (($reply['FastKeepAlive'] ?? false) === true) {
+            $this->SetBuffer('FastKeepAlive', '1');
         }
         if (is_int($reply['Hold'] ?? null)) {
             [$status] = Transport::request($worker, '/hold?id=' . $reply['Hold']);
@@ -507,6 +511,7 @@ class MQTT5Socket extends IPSModuleStrict
     private function clearQueue(): void
     {
         $this->SetBuffer('Connection', '');
+        $this->SetBuffer('FastKeepAlive', '');
         $this->SetBuffer('QueueFirst', '');
         $this->SetBuffer('QueueSecond', '');
     }

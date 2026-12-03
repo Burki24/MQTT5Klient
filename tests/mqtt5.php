@@ -628,13 +628,35 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
         $transport('Open', token: $token);
         $transport('Frame', $connack, $token);
         $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
-        $state['lastSent'] = time() - $state['keepAlive'];
+        $state['lastSentAt'] = hrtime(true) / 1e9 - $state['keepAlive'];
         $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
         $response = $transport('Tick', token: $token);
         check(
             $fits ? ($response['Buffer'] ?? '') === 'c000' : ($response['Close'] ?? false) && !isset($response['Buffer']),
             'The keepalive must send PINGREQ only if both bytes fit.'
         );
+    }
+
+    foreach ([0, 1, 2] as $keepAlive) {
+        $token = 'keepalive-' . $keepAlive;
+        $transport('Open', token: $token);
+        $connack = Packet::frame(0x20, "\0\0\x03\x13" . pack('n', $keepAlive));
+        $response = $transport('Frame', $connack, $token);
+        check(($response['FastKeepAlive'] ?? false) === ($keepAlive === 1), 'Only a one-second Server Keep Alive needs the fast transport tick.');
+
+        $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+        $state['lastSentAt'] = hrtime(true) / 1e9 - 0.1;
+        $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+        check($transport('Tick', token: $token)['Buffer'] === '', 'The client must allow some idle time before sending PINGREQ.');
+
+        $state['lastSentAt'] = hrtime(true) / 1e9 - ($keepAlive === 1 ? 0.75 : 0.5);
+        $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+        $response = $transport('Tick', token: $token);
+        check($response['Buffer'] === ($keepAlive === 1 ? 'c000' : ''), 'The one-second keepalive needs a PINGREQ before the full second elapses.');
+        if ($keepAlive === 1) {
+            $transport('Frame', "\xd0\0", $token);
+            check($transport('Tick', token: $token)['Buffer'] === '', 'PINGRESP must clear the pending ping without immediately sending another PINGREQ.');
+        }
     }
 
     IPS_SetProperty($instance, 'Subscriptions', '[{"Topic":"exact","QoS":2},{"Topic":"wild/#","QoS":1},{"Topic":"$share/team/shared","QoS":0}]');
