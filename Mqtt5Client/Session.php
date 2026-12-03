@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Burki24\MosquittoBroker\Mqtt5;
 
 use RuntimeException;
+use SensitiveParameter;
+
+require_once __DIR__ . '/ScramSha256.php';
 
 final class Session
 {
@@ -24,13 +27,14 @@ final class Session
     {
     }
 
-    public function receive(int $header, Packet $packet): array
+    public function receive(int $header, Packet $packet, #[SensitiveParameter] ?string $password = null): array
     {
         $type = $header >> 4;
         if ($type === 0 || ($type !== 3 && ($header & 0x0f) !== (in_array($type, [6, 8, 10], true) ? 2 : 0))) {
             throw new ProtocolError('The broker returned an invalid MQTT fixed header.', 0x81);
         }
-        if ($this->state['phase'] === 'connecting' && $header !== 0x20) {
+        if ($this->state['phase'] === 'connecting' && $header !== 0x20
+            && !($header === 0xf0 && ($this->state['enhancedAuthentication'] ?? false))) {
             throw new ProtocolError('The broker did not return an MQTT 5 CONNACK.');
         }
         return match (true) {
@@ -44,8 +48,22 @@ final class Session
             $header === 0xb0           => $this->subscriptionResult($packet, true),
             $header === 0xd0           => $this->pong($packet),
             $header === 0xe0           => $this->disconnected($packet),
+            $header === 0xf0           => $this->authenticate($packet, $password),
             default                    => throw new ProtocolError('The broker returned an unexpected MQTT 5 packet.')
         };
+    }
+
+    public function reauthenticate(#[SensitiveParameter] array $exchange): string
+    {
+        if ($this->state['phase'] !== 'online' || !($this->state['enhancedAuthentication'] ?? false)) {
+            throw new RuntimeException('Connect with SCRAM-SHA-256 before re-authenticating.');
+        }
+        if (isset($this->state['authentication'])) {
+            throw new RuntimeException('MQTT 5 re-authentication is already in progress.');
+        }
+        $packet = $this->authPacket(0x19, ScramSha256::firstMessage($exchange));
+        $this->state['authentication'] = $exchange;
+        return $packet;
     }
 
     public function subscribe(array $subscriptions, bool $retainedOnlyForNew = false): string
@@ -236,9 +254,12 @@ final class Session
         $flags = $packet->byte();
         $reason = $packet->byte();
         $properties = $packet->readProperties(Packet::CONNACK_PROPERTIES);
+        $enhanced = $this->state['enhancedAuthentication'] ?? false;
+        $method = $properties['AuthenticationMethod'] ?? null;
         if ($this->state['phase'] !== 'connecting' || $flags > 1 || ($flags === 1 && ($reason !== 0 || ($this->state['expiry'] ?? 0) === 0))
             || !$packet->empty() || !in_array($reason, self::CONNECT_REASONS, true)
-            || isset($properties['AuthenticationMethod']) || isset($properties['AuthenticationData']) || isset($properties['ResponseInformation'])) {
+            || ($method !== null && (!$enhanced || $method !== ScramSha256::METHOD))
+            || ($method === null && isset($properties['AuthenticationData'])) || isset($properties['ResponseInformation'])) {
             throw new ProtocolError('The broker returned an invalid MQTT 5 CONNACK.');
         }
         if ($reason === 0x86 || $reason === 0x87) {
@@ -247,10 +268,62 @@ final class Session
         if ($reason !== 0) {
             throw new RuntimeException('The MQTT broker refused the MQTT 5 connection.', $reason);
         }
+        if ($enhanced) {
+            $this->completeAuthentication($this->authenticationData($properties));
+            unset($properties['AuthenticationMethod'], $properties['AuthenticationData']);
+        }
         $this->state['phase'] = 'online';
         $this->state['keepAlive'] = $properties['ServerKeepAlive'] ?? $this->state['keepAlive'];
         $this->state['limits'] = $properties;
         return $flags === 1 ? ['connected' => true, 'resumed' => true] : ['connected' => true];
+    }
+
+    private function authenticate(Packet $packet, #[SensitiveParameter] ?string $password): array
+    {
+        if (!isset($this->state['authentication'])) {
+            throw new ProtocolError('The broker returned an unexpected MQTT 5 AUTH packet.');
+        }
+        $reason = $packet->empty() ? 0 : $packet->byte();
+        $properties = $packet->empty() ? [] : $packet->readProperties([...Packet::AUTHENTICATION_PROPERTIES, ...self::PROBLEM_PROPERTIES]);
+        $data = $this->authenticationData($properties);
+        if (!$packet->empty()) {
+            throw new ProtocolError('The broker returned an invalid MQTT 5 AUTH packet.');
+        }
+        if ($reason === 0 && $this->state['phase'] === 'online') {
+            $this->completeAuthentication($data);
+            return ['reauthenticated' => true];
+        }
+        if ($reason !== 0x18 || $password === null || isset($this->state['authentication']['signature'])) {
+            throw new ProtocolError('The broker returned an unexpected MQTT 5 AUTH packet.');
+        }
+        [$answer, $signature] = ScramSha256::answer($this->state['authentication'], $data, $password);
+        $reply = $this->authPacket(0x18, $answer);
+        $this->state['authentication']['signature'] = $signature;
+        return ['reply' => $reply];
+    }
+
+    private function authenticationData(#[SensitiveParameter] array $properties): string
+    {
+        if (($properties['AuthenticationMethod'] ?? null) !== ScramSha256::METHOD || !isset($properties['AuthenticationData'])) {
+            throw new ProtocolError('The broker returned an invalid MQTT 5 authentication method or data.');
+        }
+        return $properties['AuthenticationData'];
+    }
+
+    private function completeAuthentication(#[SensitiveParameter] string $proof): void
+    {
+        $signature = $this->state['authentication']['signature'] ?? null;
+        if ($signature === null) {
+            throw new ProtocolError('The broker returned an unexpected MQTT 5 authentication result.');
+        }
+        ScramSha256::verify($signature, $proof);
+        unset($this->state['authentication']);
+    }
+
+    private function authPacket(int $reason, #[SensitiveParameter] string $data): string
+    {
+        $properties = Packet::authenticationProperties(ScramSha256::METHOD, $data);
+        return $this->outgoing(0xf0, chr($reason) . Packet::properties($properties, Packet::AUTHENTICATION_PROPERTIES));
     }
 
     private function incomingPublish(int $header, Packet $packet): array

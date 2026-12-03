@@ -6,6 +6,7 @@ use Burki24\MosquittoBroker\BridgeConfiguration;
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\ProtocolError;
+use Burki24\MosquittoBroker\Mqtt5\ScramSha256;
 use Burki24\MosquittoBroker\Mqtt5\Session;
 use Burki24\MosquittoBroker\Mqtt5\Transport;
 use Burki24\MosquittoBroker\Mqtt5\TransportRequirement;
@@ -243,6 +244,33 @@ function checkMqtt5InboundValidation(): void
         $session->receive(0x40, new Packet("\0\x03\x97"))['publication']['ReasonCode'] === 0x97,
         'A valid negative PUBACK must remain a per-message rejection.'
     );
+}
+
+function checkMqtt5Scram(): void
+{
+    // RFC 7677, section 3.
+    $nonce = 'rOprNGfwEbeRWgbNEkqO';
+    $exchange = ['nonce' => $nonce, 'first' => 'n=user,r=' . $nonce];
+    $challenge = 'r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096';
+    [$answer, $signature] = ScramSha256::answer($exchange, $challenge, 'pencil');
+    check(str_ends_with($answer, ',p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ='), 'The SCRAM client proof must match the RFC 7677 vector.');
+    check($signature === '6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=', 'The SCRAM server verifier must match the RFC 7677 vector.');
+    ScramSha256::verify($signature, 'v=' . $signature);
+    check(str_starts_with(ScramSha256::firstMessage(ScramSha256::start('comma,equals=', 'fixture')), 'n,,n=comma=2Cequals=3D,r='), 'SCRAM must quote commas and equals signs in usernames.');
+    foreach ([
+        'r=wrong,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096',
+        $challenge . ',r=second',
+        'm=unknown,' . $challenge,
+        str_replace('4096', '1000001', $challenge),
+        str_replace('i=4096', 'i=0', $challenge)
+    ] as $invalid) {
+        try {
+            ScramSha256::answer($exchange, $invalid, 'pencil');
+            check(false, 'An invalid or excessive SCRAM challenge must fail.');
+        } catch (ProtocolError $error) {
+            check($error->getCode() === 0x82, 'An invalid SCRAM challenge must report Protocol Error.');
+        }
+    }
 }
 
 function checkMqtt5TopicAliases(): void
@@ -743,6 +771,77 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $transport('Frame', "\x62\x02\0\x2a", 'alias-ephemeral');
     $message = json_decode(GetValue($lastMessage), true);
     check($message['Topic'] === 'receive/ephemeral' && $message['Payload'] === 'pending', 'Alias-only QoS 2 must preserve the resolved topic even without session persistence.');
+
+    $password = 'scram-suite-fixture';
+    IPS_SetProperty($instance, 'Username', 'scram-user');
+    IPS_SetProperty($instance, 'Password', $password);
+    IPS_SetProperty($instance, 'AuthenticationMethod', ScramSha256::METHOD);
+    $client->ApplyChanges();
+    $authPacket = static fn (int $reason, string $data): string => Packet::frame(0xf0, chr($reason) . Packet::properties(Packet::authenticationProperties(ScramSha256::METHOD, $data), Packet::AUTHENTICATION_PROPERTIES));
+    $peer = static function (string $hello) use ($password, $authPacket): array
+    {
+        check(str_starts_with($hello, 'n,,n=scram-user,r='), 'The transmitted SCRAM identity must match the configured user.');
+        $first = substr($hello, 3);
+        $nonce = explode(',r=', $first, 2)[1];
+        $challenge = 'r=' . $nonce . '-server,s=c2FsdC1maXh0dXJl,i=4096';
+        [$proof, $signature] = ScramSha256::answer(['first' => $first, 'nonce' => $nonce], $challenge, $password);
+        return [$authPacket(0x18, $challenge), $authPacket(0x18, $proof), 'v=' . $signature];
+    };
+    $token = 'scram';
+    $wire = hex2bin($transport('Open', token: $token)['Buffer']);
+    [, $connect] = Packet::takeFrame($wire);
+    $connect->readField(true);
+    check($connect->byte() === 5 && ($connect->byte() & 0x40) === 0, 'Enhanced authentication must omit the CONNECT password.');
+    $connect->short();
+    $properties = $connect->readProperties(['MaximumPacketSize', 'ReceiveMaximum', 'TopicAliasMaximum', ...Packet::AUTHENTICATION_PROPERTIES]);
+    $initial = $properties['AuthenticationData'];
+    check($properties['AuthenticationMethod'] === ScramSha256::METHOD && statusIs($instance, IS_INACTIVE), 'The client must await the SCRAM result before becoming active.');
+    [$challenge, $proof, $signature] = $peer($initial);
+    check($transport('Frame', $challenge, $token)['Buffer'] === bin2hex($proof), 'The initial SCRAM response must use AUTH Continue.');
+    $connack = Packet::frame(0x20, "\0\0" . Packet::properties(Packet::authenticationProperties(ScramSha256::METHOD, $signature), Packet::AUTHENTICATION_PROPERTIES));
+    $transport('Frame', $connack, $token);
+    check(statusIs($instance, IS_ACTIVE), 'A verified SCRAM exchange must activate the client.');
+
+    check($client->Reauthenticate(), 'The enhanced session must accept a request to re-authenticate.');
+    $wire = hex2bin(end($client->outbound)['Buffer']);
+    [$header, $auth] = Packet::takeFrame($wire);
+    check($header === 0xf0 && $auth->byte() === 0x19, 'Re-authentication must start with AUTH reason 0x19.');
+    $fresh = $auth->readProperties(Packet::AUTHENTICATION_PROPERTIES)['AuthenticationData'];
+    check($fresh !== $initial, 'A new SCRAM exchange must use a fresh nonce.');
+    try {
+        $client->Reauthenticate();
+        check(false, 'An authentication exchange must not be replaced while it is active.');
+    } catch (RuntimeException $error) {
+        check(str_contains($error->getMessage(), 'already in progress'), 'An overlapping exchange must be reported.');
+    }
+    $transport('Frame', Packet::frame(0x30, Packet::field('auth/traffic', true) . "\0online"), $token);
+    check(json_decode(GetValue($lastMessage), true)['Payload'] === 'online', 'MQTT traffic must continue during re-authentication.');
+    [$challenge, $proof, $signature] = $peer($fresh);
+    check($transport('Frame', $challenge, $token)['Buffer'] === bin2hex($proof), 'The re-authentication challenge must receive a client proof.');
+    $transport('Frame', $authPacket(0, $signature), $token);
+    check(statusIs($instance, IS_ACTIVE) && str_contains(GetValue(IPS_GetObjectIDByIdent('Connection', $instance)), 'succeeded'), 'AUTH Success must keep the original connection active.');
+
+    $client->RequestAction('Reauthenticate', 0);
+    $wire = hex2bin(end($client->outbound)['Buffer']);
+    [, $auth] = Packet::takeFrame($wire);
+    $auth->byte();
+    [$challenge] = $peer($auth->readProperties(Packet::AUTHENTICATION_PROPERTIES)['AuthenticationData']);
+    $transport('Frame', $challenge, $token);
+    check($transport('Frame', $authPacket(0, 'v=' . str_repeat('A', 43) . '='), $token) === ['Close' => true, 'DisconnectPacket' => 'e00180']
+        && statusIs($instance, IS_INACTIVE), 'A false server proof must close the re-authenticated connection.');
+    $transport('Open', token: 'scram-premature');
+    check(
+        $transport('Frame', "\x20\x03\0\0\0", 'scram-premature') === ['Close' => true, 'DisconnectPacket' => 'e00182'],
+        'An initial CONNACK without the required authentication result must not establish a session.'
+    );
+    $transport('Open', token: 'scram-timeout');
+    $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+    $state['authentication']['started'] = time() - 11;
+    $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+    check(
+        $transport('Tick', token: 'scram-timeout') === ['Close' => true, 'DisconnectPacket' => 'e00180'],
+        'An authentication exchange that exceeds the connection timeout must be stopped.'
+    );
 }
 
 function checkMqtt5PersistentSession(string $modulePath, string $libraryId): void

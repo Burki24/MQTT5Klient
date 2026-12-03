@@ -11,6 +11,12 @@ Der MQTT‑5-Klient sendet und empfängt Nachrichten in Symcon ab 9.0. Die Insta
 
 Meldet der Broker, dass er Platzhalter (`+` und `#`), gemeinsame Abonnements (`$share/…`) oder Abo-Kennungen nicht unterstützt, überspringt der Klient die betroffenen Filter. Die übrigen Abonnements werden eingerichtet. In **Abo-Bestätigungen** steht für übersprungene Filter der Grundcode `0xA2`, `0x9E` oder `0xA1`. Bei einem entsprechenden Aufruf aus einem Skript wird der Filter mit einer Fehlermeldung abgelehnt.
 
+### Erweiterte MQTT‑5-Anmeldung
+
+Wähle unter **MQTT-Anmeldung** den Eintrag **SCRAM-SHA-256**, wenn der Zielbroker dafür eingerichtet ist. Trage Benutzername und Passwort ein. Für SCRAM akzeptiert der Klient druckbare ASCII-Zeichen in beiden Feldern. Das Passwort wird hierbei für die Berechnung des Client-Nachweises verwendet. Der Klient prüft anschließend auch den Nachweis des Brokers. Die bisherige Anmeldung mit Benutzername und Passwort bleibt die Voreinstellung. [MQTT‑5-Spezifikation, Abschnitt 4.12](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html) · [RFC 7677](https://www.rfc-editor.org/rfc/rfc7677.html)
+
+Nach erfolgreicher Anmeldung startet **Erneut authentifizieren** einen neuen Austausch auf derselben Verbindung. In einem Skript übernimmt das `MOSQ5_Reauthenticate($InstanzID)`. Der Rückgabewert `true` bestätigt den Start. Das Ergebnis steht in der Variable **Verbindung**. Während des Austauschs können weiterhin Nachrichten übertragen werden. Schlägt die Authentifizierung fehl, schließt der Klient die Verbindung.
+
 ### Optionen je Abonnement
 
 - **Abo-Kennung** erlaubt Werte von `1` bis `268435455`. `0` sendet das Abonnement ohne Kennung. Empfangene Kennungen erscheinen in `Properties.SubscriptionIdentifiers` der Nachrichten in Symcon. Bei überlappenden Filtern kann der Broker mehrere Kennungen mitliefern.

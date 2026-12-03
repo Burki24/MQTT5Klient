@@ -19,6 +19,7 @@ final class Packet
     public const PUBLISH_PROPERTIES = [
         'PayloadFormatIndicator', 'MessageExpiryInterval', 'ContentType', 'ResponseTopic', 'CorrelationData', 'UserProperties'
     ];
+    public const AUTHENTICATION_PROPERTIES = ['AuthenticationMethod', 'AuthenticationData'];
     public const CONNACK_PROPERTIES = [
         'SessionExpiryInterval', 'AssignedClientIdentifier', 'ServerKeepAlive', 'AuthenticationMethod', 'AuthenticationData',
         'ResponseInformation', 'ServerReference', 'ReasonString', 'ReceiveMaximum', 'TopicAliasMaximum', 'MaximumQoS',
@@ -114,7 +115,9 @@ final class Packet
         bool $resume = false,
         #[\SensitiveParameter]
         ?array $will = null,
-        int $topicAliasMaximum = 0
+        int $topicAliasMaximum = 0,
+        #[\SensitiveParameter]
+        ?array $authentication = null
     ): string {
         if ($topicAliasMaximum < 0 || $topicAliasMaximum > self::TOPIC_ALIAS_LIMIT) {
             throw new RuntimeException('Enter an incoming MQTT topic alias limit between 0 and 8.');
@@ -126,6 +129,9 @@ final class Packet
         }
         if ($topicAliasMaximum > 0) {
             $properties['TopicAliasMaximum'] = $topicAliasMaximum;
+        }
+        if ($authentication !== null) {
+            $properties += self::authenticationProperties($authentication['method'], $authentication['data']);
         }
         $willPayload = '';
         if ($will !== null) {
@@ -143,9 +149,14 @@ final class Packet
                 . self::field($will['topic'], true) . self::field($will['payload'], false);
         }
         return self::frame(0x10, "\x00\x04MQTT\x05" . chr($flags) . pack('n', $keepAlive)
-            . self::properties($properties, ['MaximumPacketSize', 'ReceiveMaximum', 'SessionExpiryInterval', 'TopicAliasMaximum'])
+            . self::properties($properties, ['MaximumPacketSize', 'ReceiveMaximum', 'SessionExpiryInterval', 'TopicAliasMaximum', ...self::AUTHENTICATION_PROPERTIES])
             . self::field($id, true) . $willPayload . ($user === '' ? '' : self::field($user, true))
             . ($password === '' ? '' : self::field($password, false)));
+    }
+
+    public static function authenticationProperties(string $method, #[\SensitiveParameter] string $data): array
+    {
+        return ['AuthenticationMethod' => $method, 'AuthenticationData' => base64_encode($data)];
     }
 
     public static function properties(array $properties, array $allowed): string

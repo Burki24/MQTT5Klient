@@ -29,6 +29,21 @@
             "maximum": 8
         },
         {
+            "type": "Select",
+            "name": "AuthenticationMethod",
+            "caption": "MQTT authentication",
+            "options": [
+                {
+                    "caption": "Username and password",
+                    "value": ""
+                },
+                {
+                    "caption": "SCRAM-SHA-256",
+                    "value": "SCRAM-SHA-256"
+                }
+            ]
+        },
+        {
             "type": "ValidationTextBox",
             "name": "Username",
             "caption": "Username"
@@ -233,6 +248,11 @@
         }
     ],
     "actions": [
+        {
+            "type": "Button",
+            "caption": "Re-authenticate",
+            "onClick": "IPS_RequestAction($id, 'Reauthenticate', 0);"
+        },
         {
             "type": "PopupButton",
             "caption": "Publish MQTT message",

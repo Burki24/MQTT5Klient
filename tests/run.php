@@ -243,6 +243,7 @@ require_once $modulePath . '/RaspberryPiAdoptionConfiguration.php';
 require_once $modulePath . '/SymOsAdoptionSource.php';
 checkMqtt5Protocol();
 checkMqtt5InboundValidation();
+checkMqtt5Scram();
 checkMqtt5TopicAliases();
 checkMqtt5PacketLimits();
 checkBridgeConfiguration();

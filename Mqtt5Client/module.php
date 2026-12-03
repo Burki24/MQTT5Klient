@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\ProtocolError;
+use Burki24\MosquittoBroker\Mqtt5\ScramSha256;
 use Burki24\MosquittoBroker\Mqtt5\Session;
 use Burki24\MosquittoBroker\Mqtt5\SessionFrames;
 use Burki24\SymconModuleHelper\DebugFlowHelper;
@@ -80,6 +81,8 @@ class MQTT5Client extends IPSModuleStrict
     {
         if ($Ident === 'Publish') {
             $this->DebugFlowCall(__FUNCTION__, __LINE__, fn () => $this->handlePublish($Value), true, ['Aktion' => 'Publish']);
+        } elseif ($Ident === 'Reauthenticate') {
+            $this->Reauthenticate();
         }
     }
 
@@ -130,6 +133,27 @@ class MQTT5Client extends IPSModuleStrict
             false,
             ['Schnittstelle' => 'MQTT-Broker', 'QoS' => $QoS, 'Retain' => $Retain, 'NutzdatenBytes' => strlen($Payload)]
         );
+    }
+
+    public function Reauthenticate(): bool
+    {
+        return $this->DebugFlowCall(__FUNCTION__, __LINE__, fn (): bool => $this->locked(function (): bool
+        {
+            $session = $this->session();
+            try {
+                $exchange = $this->authenticationExchange();
+                if ($exchange === null) {
+                    throw new RuntimeException('Connect with SCRAM-SHA-256 before re-authenticating.');
+                }
+                $packet = $session->reauthenticate($exchange);
+                $this->sendPacket($session, $packet);
+            } catch (RuntimeException $error) {
+                throw new RuntimeException($this->Translate($error->getMessage()), $error->getCode());
+            }
+            $this->saveSession($session, $packet);
+            $this->report('MQTT 5 re-authentication is in progress.', IS_ACTIVE);
+            return true;
+        }), false);
     }
 
     public function PublishTracked(string $Topic, #[SensitiveParameter] string $Payload, int $QoS, bool $Retain, string $Properties): string
@@ -277,6 +301,7 @@ class MQTT5Client extends IPSModuleStrict
         $this->RegisterPropertyString('WillUserProperties', '[]');
         $this->RegisterPropertyString('Username', '');
         $this->RegisterPropertyString('Password', '');
+        $this->RegisterPropertyString('AuthenticationMethod', '');
         $this->RegisterPropertyString('Subscriptions', '[]');
         $this->RegisterVariableString('Connection', $this->Translate('Connection'), '', 0);
         $this->RegisterVariableString('LastMessage', $this->Translate('Last message'), '', 1);
@@ -319,7 +344,7 @@ class MQTT5Client extends IPSModuleStrict
                 return;
             }
             try {
-                $this->connectPacket();
+                $this->connectPacket(authentication: $this->authenticationExchange());
                 $this->session()->subscribe($this->subscriptions());
                 if ($this->ReadPropertyInteger('SessionExpiryInterval') > 0) {
                     $this->frames()->prepare();
@@ -370,12 +395,7 @@ class MQTT5Client extends IPSModuleStrict
                 $stored = 'Sent' . $id;
                 $this->frames()->store($stored, $plain);
             }
-            $result = $this->SendDataToParent(json_encode([
-                'DataID' => DataFlow::TX, 'Token' => $session->state['token'], 'Buffer' => bin2hex($packet)
-            ], JSON_THROW_ON_ERROR));
-            if ($result !== '1') {
-                throw new RuntimeException('The MQTT transport did not accept the packet.');
-            }
+            $this->sendPacket($session, $packet);
         } catch (RuntimeException $error) {
             if ($stored !== '') {
                 $this->frames()->forget($stored);
@@ -528,12 +548,7 @@ class MQTT5Client extends IPSModuleStrict
                     static fn (array $candidate): bool => $validation->subscriptionRestriction($candidate['Topic'], $candidate['SubscriptionIdentifier'] ?? 0) === 0
                 ));
                 $id = $session->state['identifier'];
-                $accepted = $this->SendDataToParent(json_encode([
-                    'DataID' => DataFlow::TX, 'Token' => $session->state['token'], 'Buffer' => bin2hex($packet)
-                ], JSON_THROW_ON_ERROR));
-                if ($accepted !== '1') {
-                    throw new RuntimeException('The MQTT transport did not accept the packet.');
-                }
+                $this->sendPacket($session, $packet);
             } catch (RuntimeException $error) {
                 throw new RuntimeException($this->Translate($error->getMessage()), $error->getCode());
             }
@@ -548,6 +563,16 @@ class MQTT5Client extends IPSModuleStrict
             ]);
             return $id;
         });
+    }
+
+    private function sendPacket(Session $session, #[SensitiveParameter] string $packet): void
+    {
+        $accepted = $this->SendDataToParent(json_encode([
+            'DataID' => DataFlow::TX, 'Token' => $session->state['token'], 'Buffer' => bin2hex($packet)
+        ], JSON_THROW_ON_ERROR));
+        if ($accepted !== '1') {
+            throw new RuntimeException('The MQTT transport did not accept the packet.');
+        }
     }
 
     private function receiveFrame(Session $session, #[SensitiveParameter] mixed $wire, bool $deferred, ?array &$message): array
@@ -568,9 +593,18 @@ class MQTT5Client extends IPSModuleStrict
             [, $message] = Session::readPublication(...$frame);
             return ['Received' => true];
         }
-        $event = $session->receive(...$frame);
+        $password = $frame[0] === 0xf0 && isset($session->state['authentication']) ? $this->ReadPropertyString('Password') : null;
+        $event = $session->receive($frame[0], $frame[1], $password);
         if (isset($event['connected'])) {
             $event['reply'] = $this->establish($session, $event['resumed'] ?? false);
+        }
+        if ($session->state['phase'] === 'connecting') {
+            $reply = $event['reply'];
+            $this->saveSession($session, $reply);
+            return ['Buffer' => bin2hex($reply)];
+        }
+        if (isset($event['reauthenticated'])) {
+            $this->report('MQTT 5 re-authentication succeeded.', IS_ACTIVE);
         }
         if (isset($event['subscriptions'])) {
             $id = $event['subscriptionId'];
@@ -671,10 +705,14 @@ class MQTT5Client extends IPSModuleStrict
         $session->state['socket'] = $socket;
         $session->state['ping'] = 0;
         $session->state['keepAlive'] = self::KEEP_ALIVE;
+        $session->state['limits'] = [];
         $session->state['receiveTopicAliasMaximum'] = $this->ReadPropertyInteger('ReceiveTopicAliasMaximum');
         $session->incomingAliases = [];
         $session->outgoingAliases = [];
-        $packet = $this->connectPacket($resume);
+        $authentication = $this->authenticationExchange();
+        $session->state['enhancedAuthentication'] = $authentication !== null;
+        $session->state['authentication'] = $authentication;
+        $packet = $this->connectPacket($resume, $authentication);
         $this->saveSession($session, $packet);
         return $packet;
     }
@@ -889,6 +927,9 @@ class MQTT5Client extends IPSModuleStrict
     {
         $state = $session->state;
         $now = time();
+        if (isset($state['authentication']) && $now - $state['authentication']['started'] >= self::TIMEOUT) {
+            throw new ProtocolError('The broker did not complete MQTT 5 authentication in time.', 0x80);
+        }
         if ($state['phase'] === 'connecting' && $now - $state['lastSent'] >= self::TIMEOUT) {
             throw new RuntimeException('The TCP port is reachable, but the broker did not answer the MQTT 5 connection.');
         }
@@ -916,7 +957,16 @@ class MQTT5Client extends IPSModuleStrict
         return $this->replay($session, '');
     }
 
-    private function connectPacket(bool $resume = false): string
+    private function authenticationExchange(): ?array
+    {
+        return match ($this->ReadPropertyString('AuthenticationMethod')) {
+            ''                  => null,
+            ScramSha256::METHOD => ScramSha256::start($this->ReadPropertyString('Username'), $this->ReadPropertyString('Password')),
+            default             => throw new RuntimeException('Select a supported MQTT 5 authentication method.')
+        };
+    }
+
+    private function connectPacket(bool $resume = false, #[SensitiveParameter] ?array $authentication = null): string
     {
         $id = $this->ReadPropertyString('ClientID');
         if ($id === '') {
@@ -937,12 +987,13 @@ class MQTT5Client extends IPSModuleStrict
         return Packet::connect(
             $id,
             $this->ReadPropertyString('Username'),
-            $this->ReadPropertyString('Password'),
+            $authentication === null ? $this->ReadPropertyString('Password') : '',
             self::KEEP_ALIVE,
             $expiry,
             $resume,
             $will,
-            $this->ReadPropertyInteger('ReceiveTopicAliasMaximum')
+            $this->ReadPropertyInteger('ReceiveTopicAliasMaximum'),
+            $authentication === null ? null : ['method' => ScramSha256::METHOD, 'data' => ScramSha256::firstMessage($authentication)]
         );
     }
 
@@ -1024,7 +1075,7 @@ class MQTT5Client extends IPSModuleStrict
     {
         return match ($header >> 4) {
             1       => 'CONNECT', 2 => 'CONNACK', 3 => 'PUBLISH', 4 => 'PUBACK', 5 => 'PUBREC', 6 => 'PUBREL', 7 => 'PUBCOMP',
-            8       => 'SUBSCRIBE', 9 => 'SUBACK', 10 => 'UNSUBSCRIBE', 11 => 'UNSUBACK', 12 => 'PINGREQ', 13 => 'PINGRESP', 14 => 'DISCONNECT',
+            8       => 'SUBSCRIBE', 9 => 'SUBACK', 10 => 'UNSUBSCRIBE', 11 => 'UNSUBACK', 12 => 'PINGREQ', 13 => 'PINGRESP', 14 => 'DISCONNECT', 15 => 'AUTH',
             default => 'Unbekannt'
         };
     }
@@ -1059,6 +1110,7 @@ class MQTT5Client extends IPSModuleStrict
         }
         $session->state['phase'] = $phase;
         $session->state['token'] = '';
+        unset($session->state['authentication']);
         $session->incomingAliases = [];
         $session->outgoingAliases = [];
         $this->saveSession($session, '');
