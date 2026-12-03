@@ -20,6 +20,8 @@ final class Packet
         'PayloadFormatIndicator', 'MessageExpiryInterval', 'ContentType', 'ResponseTopic', 'CorrelationData', 'UserProperties'
     ];
     public const AUTHENTICATION_PROPERTIES = ['AuthenticationMethod', 'AuthenticationData'];
+    public const USE_ANOTHER_SERVER = 0x9c;
+    public const SERVER_MOVED = 0x9d;
     public const CONNACK_PROPERTIES = [
         'SessionExpiryInterval', 'AssignedClientIdentifier', 'ServerKeepAlive', 'AuthenticationMethod', 'AuthenticationData',
         'ResponseInformation', 'ServerReference', 'ReasonString', 'ReceiveMaximum', 'TopicAliasMaximum', 'MaximumQoS',

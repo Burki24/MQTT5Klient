@@ -3,6 +3,7 @@
         "de": {
             "Broker host": "Broker-Host",
             "Broker port": "Broker-Port",
+            "Follow broker redirections": "Broker-Umleitungen folgen",
             "TLS settings": "TLS-Einstellungen",
             "Use TLS": "TLS verwenden",
             "Verify the broker certificate": "Broker-Zertifikat prüfen",

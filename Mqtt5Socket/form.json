@@ -18,6 +18,11 @@
             "maximum": 65535
         },
         {
+            "type": "CheckBox",
+            "name": "FollowServerReference",
+            "caption": "Follow broker redirections"
+        },
+        {
             "type": "ExpansionPanel",
             "caption": "TLS settings",
             "items": [

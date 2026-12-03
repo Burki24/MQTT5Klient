@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Burki24\MosquittoBroker\BridgeConfiguration;
+use Burki24\MosquittoBroker\Mqtt5\BrokerEndpoint;
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\ProtocolError;
@@ -14,6 +15,7 @@ use Burki24\MosquittoBroker\Mqtt5\TransportRequirement;
 require_once __DIR__ . '/../libs/Mqtt5DataFlow.php';
 require_once __DIR__ . '/../Mqtt5Client/Packet.php';
 require_once __DIR__ . '/../Mqtt5Client/Session.php';
+require_once __DIR__ . '/../Mqtt5Socket/BrokerEndpoint.php';
 require_once __DIR__ . '/../Mqtt5Socket/Transport.php';
 
 function checkMqtt5Transport(): void
@@ -204,7 +206,27 @@ function checkMqtt5InboundValidation(): void
         $reject(new Session($state), 0x20, $body, 0x82, 'an invalid CONNACK value');
     }
     $session = new Session($state);
+    $reference = "\x1c" . Packet::field('next-broker.example:2883', true);
+    $properties = chr(strlen($reference)) . $reference;
+    check(
+        $session->receive(0x20, new Packet("\0\x9c" . $properties)) === ['redirect' => ['Reason' => 0x9c, 'Reference' => 'next-broker.example:2883']],
+        'A temporary CONNACK redirect must pass the reference to the transport.'
+    );
     $session->receive(0x20, new Packet("\0\0\0"));
+    check(
+        $session->receive(0xe0, new Packet("\x9d" . $properties)) === ['redirect' => ['Reason' => 0x9d, 'Reference' => 'next-broker.example:2883']],
+        'A permanent DISCONNECT redirect must pass the reference to the transport.'
+    );
+    check(
+        $session->receive(0xe0, new Packet("\x9c")) === ['redirect' => ['Reason' => 0x9c, 'Reference' => '']],
+        'A valid redirect without a reference must be handled without a target.'
+    );
+    check(BrokerEndpoint::fromReference('Other.Example', 8883)['Address'] === 'other.example:8883', 'A hostname reference must use the current port if absent.');
+    check(BrokerEndpoint::fromReference('[2001:0db8::1]:2883', 1883)['Address'] === '[2001:db8::1]:2883', 'A bracketed IPv6 reference must preserve its explicit port.');
+    check(BrokerEndpoint::fromReference('2001:db8::1', 1883)['Address'] === '[2001:db8::1]:1883', 'An IPv6 reference without a port must use the current port.');
+    foreach (['mqtt://other.example', 'user@other.example', 'other.example:65536', 'other.example:0', '[1.2.3.4]:1883', 'host/extra'] as $invalid) {
+        check(BrokerEndpoint::fromReference($invalid, 1883) === null, 'An unsupported or invalid reference must be rejected.');
+    }
     $session->subscribe([['Topic' => 'exact', 'QoS' => 0]]);
     $session->unsubscribe(['exact']);
     $session->publish('exact', '', 1, false, []);

@@ -262,6 +262,9 @@ final class Session
             || ($method === null && isset($properties['AuthenticationData'])) || isset($properties['ResponseInformation'])) {
             throw new ProtocolError('The broker returned an invalid MQTT 5 CONNACK.');
         }
+        if ($reason === Packet::USE_ANOTHER_SERVER || $reason === Packet::SERVER_MOVED) {
+            return ['redirect' => ['Reason' => $reason, 'Reference' => $properties['ServerReference'] ?? '']];
+        }
         if ($reason === 0x86 || $reason === 0x87) {
             throw new RuntimeException('The MQTT broker rejected the login.', $reason);
         }
@@ -436,14 +439,15 @@ final class Session
         return [];
     }
 
-    private function disconnected(Packet $packet): never
+    private function disconnected(Packet $packet): array
     {
         $reason = $packet->empty() ? 0 : $packet->byte();
-        if (!$packet->empty()) {
-            $packet->readProperties(['ServerReference', ...self::PROBLEM_PROPERTIES]);
-        }
+        $properties = $packet->empty() ? [] : $packet->readProperties(['ServerReference', ...self::PROBLEM_PROPERTIES]);
         if (!$packet->empty() || !in_array($reason, self::DISCONNECT_REASONS, true)) {
             throw new ProtocolError('The broker returned an invalid MQTT disconnect packet.');
+        }
+        if ($reason === Packet::USE_ANOTHER_SERVER || $reason === Packet::SERVER_MOVED) {
+            return ['redirect' => ['Reason' => $reason, 'Reference' => $properties['ServerReference'] ?? '']];
         }
         throw new RuntimeException('The broker closed the MQTT 5 session.', $reason);
     }

@@ -15,6 +15,14 @@ Dateien für TLS werden im Vollbackup erfasst, wenn sie im Symcon-Datenordner li
 
 Die Instanzkonfiguration zeigt fehlende Transportvoraussetzungen direkt im Status an. Sobald die gemeldete Voraussetzung erfüllt ist, übernimm die Einstellungen erneut. Bei einem vorübergehenden Verbindungsfehler versucht der Socket die Verbindung automatisch wiederherzustellen.
 
+## Broker-Umleitungen
+
+Aktiviere **Broker-Umleitungen folgen**, wenn der konfigurierte Broker andere Broker als Verbindungsziel vorgeben darf. Diese Option ist standardmäßig aus. Der Klient verwendet am Ziel dieselben MQTT-Zugangsdaten. Der Socket übernimmt die TLS-Einstellungen und wendet die aktivierte Hostnamenprüfung auf den Zielhost an.
+
+Der Broker kann eine Umleitung beim Anmelden (`CONNACK`) oder beim Trennen einer laufenden Sitzung (`DISCONNECT`) vorgeben. Aus der Server Reference wählt der Socket die erste gültige, bisher unbesuchte Adresse. Er akzeptiert Hostnamen und IP-Adressen mit optionalem Port, bei IPv6 beispielsweise `[2001:db8::1]:8883`. Ohne Port übernimmt er den Port der aktuellen Verbindung. Er folgt höchstens fünf Umleitungen pro Kette. [MQTT‑5-Spezifikation, Abschnitt 4.11](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html)
+
+Bei `0x9C` bleibt die Umleitung vorübergehend, auch wenn weitere Ziele in der Kette folgen. Nach einer späteren Unterbrechung versucht der Socket wieder den regulären Broker. Besteht die Kette ausschließlich aus dauerhaften Umleitungen (`0x9D`), merkt sich der Socket das Ziel nach erfolgreicher MQTT-Anmeldung auch über einen Symcon-Neustart hinweg. Um wieder zum ursprünglich eingetragenen Broker zu wechseln, deaktiviere die Option und übernimm die Änderung. Auch eine Änderung von Host, Port oder TLS-Modus setzt die gespeicherte Umleitung zurück.
+
 ## Lizenz
 
 Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LICENSE).

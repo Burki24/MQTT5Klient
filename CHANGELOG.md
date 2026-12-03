@@ -6,6 +6,7 @@
 - **MQTT 5 Client** ergänzt den Last Will um Datenformat, Nachrichtenablauf, Inhaltstyp, Antwort-Topic, Korrelationsdaten und Benutzereigenschaften.
 - **MQTT 5 Client** unterstützt Topic Aliases in Empfangs- und Senderichtung. Symcon erhält weiterhin den vollständigen Topic-Namen. Jede neue Verbindung handelt ihre Grenzen und Zuordnungen neu aus.
 - **MQTT 5 Client** unterstützt die erweiterte Anmeldung mit SCRAM-SHA-256. Die erneute Authentifizierung auf der laufenden Verbindung lässt sich in der Konsole oder per Skript anstoßen.
+- **MQTT 5 Client** und **MQTT 5 Socket** unterstützen vorübergehende und dauerhafte Broker-Umleitungen über MQTT‑5 Server Reference. Die Option wird im Socket eingeschaltet.
 
 ## Fixes
 

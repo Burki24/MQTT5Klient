@@ -468,7 +468,10 @@ class MQTT5Client extends IPSModuleStrict
                                 'Check the MQTT broker host and port.',
                                 'Check the local MQTT TLS certificate and key files.',
                                 'The MQTT packet exceeds the client limit of 1 MiB.',
-                                'The broker sent an invalid MQTT length.'
+                                'The broker sent an invalid MQTT length.',
+                                'Following MQTT broker redirections is disabled.',
+                                'The MQTT broker did not provide a usable redirect target.',
+                                'The MQTT broker redirection was stopped to avoid a loop.'
                             ], true) ? $error : 'Waiting for the MQTT 5 Socket and the broker connection.',
                             IS_INACTIVE,
                             interrupted: $event === 'Error' && $session->state['phase'] === 'online'
@@ -479,7 +482,8 @@ class MQTT5Client extends IPSModuleStrict
             }
             try {
                 if ($event === 'Open' && $token !== '') {
-                    return ['Buffer' => bin2hex($this->open($session, $token, (int) ($data['Socket'] ?? 0)))];
+                    $endpoint = $data['Endpoint'] ?? '';
+                    return ['Buffer' => bin2hex($this->open($session, $token, (int) ($data['Socket'] ?? 0), is_string($endpoint) ? $endpoint : ''))];
                 }
                 if ($token === '' || $token !== $session->state['token'] || !in_array($session->state['phase'], ['connecting', 'online'], true)) {
                     return ['Close' => true];
@@ -595,6 +599,12 @@ class MQTT5Client extends IPSModuleStrict
         }
         $password = $frame[0] === 0xf0 && isset($session->state['authentication']) ? $this->ReadPropertyString('Password') : null;
         $event = $session->receive($frame[0], $frame[1], $password);
+        if (isset($event['redirect'])) {
+            $online = $session->state['phase'] === 'online';
+            $this->suspend($session, 'reset');
+            $this->report('The MQTT broker requested a redirection.', IS_INACTIVE, $event['redirect']['Reason'], $online);
+            return ['Close' => true, 'Redirect' => $event['redirect']];
+        }
         if (isset($event['connected'])) {
             $event['reply'] = $this->establish($session, $event['resumed'] ?? false);
         }
@@ -643,7 +653,7 @@ class MQTT5Client extends IPSModuleStrict
             $this->DebugFlowWriteValue('PublicationResult', json_encode($event['publication'], JSON_THROW_ON_ERROR), __FUNCTION__, __LINE__, false);
         }
         $message = $event['message'] ?? null;
-        $response = [];
+        $response = isset($event['connected']) ? ['Connected' => true] : [];
         $persistent = $session->state['cacheIncoming'] ?? $session->state['expiry'] > 0;
         if (isset($event['hold']) && !$event['duplicate']) {
             if (isset($event['resolvedTopic'])) {
@@ -689,13 +699,14 @@ class MQTT5Client extends IPSModuleStrict
         return ['Buffer' => bin2hex($packet), ...$response];
     }
 
-    private function open(Session $session, string $token, int $socket): string
+    private function open(Session $session, string $token, int $socket, string $endpoint): string
     {
         $this->SetBuffer('ClosingToken', '');
         $this->SetBuffer('ClosingGracefully', '');
         $this->SetBuffer('SubscriptionConfirmations', '');
         $resume = ($session->state['expiry'] ?? 0) > 0
-            && ($session->state['socket'] ?? 0) === $socket && !$this->sessionExpired($session);
+            && ($session->state['socket'] ?? 0) === $socket
+            && ($session->state['endpoint'] ?? '') === $endpoint && !$this->sessionExpired($session);
         if (!$resume) {
             $this->reset();
             $session = $this->session();
@@ -703,6 +714,7 @@ class MQTT5Client extends IPSModuleStrict
         $session->state['phase'] = 'connecting';
         $session->state['token'] = $token;
         $session->state['socket'] = $socket;
+        $session->state['endpoint'] = $endpoint;
         $session->state['ping'] = 0;
         $session->state['keepAlive'] = self::KEEP_ALIVE;
         $session->state['limits'] = [];

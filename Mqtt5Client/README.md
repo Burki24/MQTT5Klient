@@ -11,6 +11,8 @@ Der MQTT‑5-Klient sendet und empfängt Nachrichten in Symcon ab 9.0. Die Insta
 
 Meldet der Broker, dass er Platzhalter (`+` und `#`), gemeinsame Abonnements (`$share/…`) oder Abo-Kennungen nicht unterstützt, überspringt der Klient die betroffenen Filter. Die übrigen Abonnements werden eingerichtet. In **Abo-Bestätigungen** steht für übersprungene Filter der Grundcode `0xA2`, `0x9E` oder `0xA1`. Bei einem entsprechenden Aufruf aus einem Skript wird der Filter mit einer Fehlermeldung abgelehnt.
 
+Über den verbundenen Socket kann der Klient [Broker-Umleitungen](../Mqtt5Socket/README.md#broker-umleitungen) folgen. An einer anderen Adresse startet er eine neue Sitzung und stellt die Abonnements wieder her. Offene QoS-Sendungen der bisherigen Sitzung erhalten den Status `aborted`. Während des Wechsels zeigt **Verbindung** den Umleitungsgrund. Bei einer Umleitung aus einer laufenden Sitzung bleibt er unter **Grund der letzten Unterbrechung** abrufbar.
+
 ### Erweiterte MQTT‑5-Anmeldung
 
 Wähle unter **MQTT-Anmeldung** den Eintrag **SCRAM-SHA-256**, wenn der Zielbroker dafür eingerichtet ist. Trage Benutzername und Passwort ein. Für SCRAM akzeptiert der Klient druckbare ASCII-Zeichen in beiden Feldern. Das Passwort wird hierbei für die Berechnung des Client-Nachweises verwendet. Der Klient prüft anschließend auch den Nachweis des Brokers. Die bisherige Anmeldung mit Benutzername und Passwort bleibt die Voreinstellung. [MQTT‑5-Spezifikation, Abschnitt 4.12](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html) · [RFC 7677](https://www.rfc-editor.org/rfc/rfc7677.html)

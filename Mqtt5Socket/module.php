@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Burki24\MosquittoBroker\Mqtt5\BrokerEndpoint;
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\Transport;
@@ -10,6 +11,7 @@ use Burki24\SymconModuleHelper\DebugFlowHelper;
 
 require_once __DIR__ . '/../libs/Mqtt5DataFlow.php';
 require_once __DIR__ . '/../Mqtt5Client/Packet.php';
+require_once __DIR__ . '/BrokerEndpoint.php';
 require_once __DIR__ . '/Transport.php';
 if (!trait_exists(DebugFlowHelper::class, false)) {
     require_once __DIR__ . '/../libs/helper/DebugFlowHelper.php';
@@ -20,6 +22,7 @@ class MQTT5Socket extends IPSModuleStrict
     use DebugFlowHelper;
 
     private const RETRY_SECONDS = 5;
+    private const MAX_REDIRECTIONS = 5;
     private const CONNECT_INTERVAL = 1000;
     private const EXCHANGE_INTERVAL = 200;
     private const QUEUE_PART_BYTES = DataFlow::SEND_LIMIT;
@@ -35,6 +38,7 @@ class MQTT5Socket extends IPSModuleStrict
             $this->RegisterPropertyBoolean('Enabled', false);
             $this->RegisterPropertyString('Host', '');
             $this->RegisterPropertyInteger('Port', 1883);
+            $this->RegisterPropertyBoolean('FollowServerReference', false);
             $this->RegisterPropertyBoolean('UseTLS', false);
             $this->RegisterPropertyBoolean('VerifyPeer', true);
             $this->RegisterPropertyBoolean('VerifyHost', true);
@@ -42,6 +46,7 @@ class MQTT5Socket extends IPSModuleStrict
             $this->RegisterPropertyString('CertificateFile', '');
             $this->RegisterPropertyString('KeyFile', '');
             $this->RegisterPropertyString('KeyPassword', '');
+            $this->RegisterAttributeString('PermanentBroker', '');
             $this->RegisterTimer('TransportTick', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'TransportTick\', 0);');
             $this->RegisterMessage(0, IPS_KERNELSTARTED);
             $this->RegisterMessage(0, IPS_KERNELSHUTDOWN);
@@ -129,14 +134,22 @@ class MQTT5Socket extends IPSModuleStrict
             $this->SetTimerInterval('TransportTick', 0);
             $this->disconnect($this->mayDisconnectGracefully() ? Packet::NORMAL_DISCONNECT : '');
             $this->SetStatus(IS_INACTIVE);
+            $this->SetBuffer('RedirectRoute', '');
             $this->SetBuffer('RetryAfter', '0');
             $this->notify('Close');
+            if (!$this->ReadPropertyBoolean('FollowServerReference') && $this->ReadAttributeString('PermanentBroker') !== '') {
+                $this->WriteAttributeString('PermanentBroker', '');
+            }
             try {
                 Transport::checkRequirements();
                 if (!$this->ReadPropertyBoolean('Enabled')) {
                     return;
                 }
-                $this->endpoint();
+                $broker = $this->configuredBroker();
+                $this->tlsSettings($broker['Host']);
+                if ($this->ReadAttributeString('PermanentBroker') !== '' && $this->permanentBroker($broker) === null) {
+                    $this->WriteAttributeString('PermanentBroker', '');
+                }
             } catch (RuntimeException $error) {
                 $this->reportConfigurationError($error);
                 return;
@@ -145,20 +158,20 @@ class MQTT5Socket extends IPSModuleStrict
         }, 5000);
     }
 
-    private function endpoint(): array
+    private function configuredBroker(): array
     {
         $host = trim($this->ReadPropertyString('Host'));
         if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
             $host = substr($host, 1, -1);
         }
-        $port = $this->ReadPropertyInteger('Port');
-        $ipv6 = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
-        if ((!$ipv6 && !filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) || $port < 1 || $port > 65535) {
-            throw new RuntimeException('Check the MQTT broker host and port.');
-        }
-        $address = ($ipv6 ? '[' . $host . ']' : $host) . ':' . $port;
+        return BrokerEndpoint::fromHost($host, $this->ReadPropertyInteger('Port'))
+            ?? throw new RuntimeException('Check the MQTT broker host and port.');
+    }
+
+    private function tlsSettings(string $host): ?array
+    {
         if (!$this->ReadPropertyBoolean('UseTLS')) {
-            return [$address, null];
+            return null;
         }
         $tls = ['Host' => $host, 'VerifyPeer' => $this->ReadPropertyBoolean('VerifyPeer'), 'VerifyHost' => $this->ReadPropertyBoolean('VerifyHost')];
         foreach (['CAFile', 'CertificateFile', 'KeyFile'] as $property) {
@@ -176,7 +189,7 @@ class MQTT5Socket extends IPSModuleStrict
         if (isset($tls['CertificateFile']) && (!function_exists('openssl_pkey_get_private') || !function_exists('openssl_pkey_export'))) {
             throw new TransportRequirement('MQTT TLS client certificates require the PHP OpenSSL key functions.', TransportRequirement::OPENSSL);
         }
-        return [$address, $tls];
+        return $tls;
     }
 
     private function transportTick(): void
@@ -245,7 +258,7 @@ class MQTT5Socket extends IPSModuleStrict
                     $this->SetStatus(IS_ACTIVE);
                     $this->SetTimerInterval('TransportTick', self::EXCHANGE_INTERVAL);
                     $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'EMPFANG', 'Transportverbindung aufgebaut.');
-                    if (!$this->handleReply($worker, $this->notify('Open', $token, ['Socket' => $this->InstanceID]))) {
+                    if (!$this->handleReply($worker, $this->notify('Open', $token, ['Socket' => $this->InstanceID, 'Endpoint' => $worker['Endpoint'] ?? '']))) {
                         $this->retry($token);
                         return;
                     }
@@ -270,8 +283,12 @@ class MQTT5Socket extends IPSModuleStrict
 
     private function startWorker(): void
     {
-        [$address, $tls] = $this->endpoint();
-        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Verbindung zum MQTT-Broker wird geöffnet.', ['Transport' => $tls === null ? 'TCP' : 'TLS']);
+        $configured = $this->configuredBroker();
+        $route = $this->redirectRoute();
+        $broker = $route['Target'] ?? $this->permanentBroker($configured) ?? $configured;
+        $tls = $this->tlsSettings($broker['Host']);
+        $address = $broker['Address'];
+        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Verbindung zum MQTT-Broker wird geöffnet.', ['Ziel' => $address, 'Transport' => $tls === null ? 'TCP' : 'TLS']);
         if (isset($tls['CertificateFile'])) {
             $tls['Certificate'] = @file_get_contents($tls['CertificateFile'], false, null, 0, 128 * 1024);
             $keyFile = $tls['KeyFile'] ?? $tls['CertificateFile'];
@@ -284,7 +301,8 @@ class MQTT5Socket extends IPSModuleStrict
             $tls['Key'] = $privateKey;
             unset($tls['CertificateFile'], $tls['KeyFile']);
         }
-        $this->SetBuffer('Worker', json_encode(Transport::start($address, $tls, IPS_GetKernelDir()), JSON_THROW_ON_ERROR));
+        $worker = Transport::start($address, $tls, IPS_GetKernelDir());
+        $this->SetBuffer('Worker', json_encode([...$worker, 'Endpoint' => $address], JSON_THROW_ON_ERROR));
     }
 
     private function handleReply(#[SensitiveParameter] array $worker, #[SensitiveParameter] array $reply, string $token = ''): bool
@@ -311,6 +329,9 @@ class MQTT5Socket extends IPSModuleStrict
         if (is_string($wire) && ctype_xdigit($wire) && strlen($wire) % 2 === 0 && strlen($wire) <= 2 * Packet::LIMIT) {
             $this->send($worker, hex2bin($wire));
         }
+        if (($reply['Connected'] ?? false) === true) {
+            $this->confirmPermanentBroker($worker['Endpoint'] ?? '');
+        }
         return true;
     }
 
@@ -323,15 +344,92 @@ class MQTT5Socket extends IPSModuleStrict
 
     private function retry(string $token, ?string $error = null, int $status = IS_INACTIVE, array $reply = []): void
     {
+        $route = [];
+        if (is_array($reply['Redirect'] ?? null)) {
+            try {
+                $route = $this->planRedirect($reply['Redirect']);
+            } catch (RuntimeException $redirectError) {
+                $error = $redirectError->getMessage();
+                $this->DebugFlowException(__FUNCTION__, __LINE__, $redirectError);
+            }
+        }
+        $this->SetBuffer('RedirectRoute', $route === [] ? '' : json_encode($route, JSON_THROW_ON_ERROR));
         $wire = $reply['DisconnectPacket'] ?? '';
         $packet = is_string($wire) && preg_match('/\Ae001[89a-f][0-9a-f]\z/', $wire) === 1
             ? hex2bin($wire) : (($reply['Graceful'] ?? false) === true ? Packet::NORMAL_DISCONNECT : '');
         $this->disconnect($packet);
         $this->SetStatus($status);
-        $this->SetBuffer('RetryAfter', (string) (time() + self::RETRY_SECONDS));
+        $delay = $route === [] ? self::RETRY_SECONDS : 0;
+        $this->SetBuffer('RetryAfter', (string) (time() + $delay));
         $this->SetTimerInterval('TransportTick', self::CONNECT_INTERVAL);
         $this->notify($error === null ? 'Close' : 'Error', $token, ['Error' => $error]);
-        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Der Transport versucht es nach der Wartezeit erneut.', ['VerzögerungSekunden' => self::RETRY_SECONDS]);
+        $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Der Transport plant den nächsten Verbindungsversuch.', ['VerzögerungSekunden' => $delay]);
+    }
+
+    private function redirectRoute(): array
+    {
+        return json_decode($this->GetBuffer('RedirectRoute'), true) ?? [];
+    }
+
+    private function planRedirect(array $reply): array
+    {
+        if (!$this->ReadPropertyBoolean('FollowServerReference')) {
+            throw new RuntimeException('Following MQTT broker redirections is disabled.');
+        }
+        $current = $this->worker()['Endpoint'] ?? '';
+        $redirect = BrokerEndpoint::fromReference($current, 0);
+        $route = $this->redirectRoute();
+        $visited = [...($route['Visited'] ?? []), $current];
+        if (count($visited) > self::MAX_REDIRECTIONS) {
+            throw new RuntimeException('The MQTT broker redirection was stopped to avoid a loop.');
+        }
+        $reason = $reply['Reason'] ?? 0;
+        $reference = $reply['Reference'] ?? null;
+        if ($redirect === null || !is_string($reference) || !in_array($reason, [Packet::USE_ANOTHER_SERVER, Packet::SERVER_MOVED], true)) {
+            throw new RuntimeException('The MQTT broker did not provide a usable redirect target.');
+        }
+        $repeated = false;
+        foreach (explode(' ', $reference) as $entry) {
+            $target = BrokerEndpoint::fromReference($entry, $redirect['Port']);
+            if ($target === null) {
+                continue;
+            }
+            if (in_array($target['Address'], $visited, true)) {
+                $repeated = true;
+                continue;
+            }
+            $permanent = ($route['Permanent'] ?? true) && $reason === Packet::SERVER_MOVED;
+            $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'MQTT-Broker-Umleitung wird übernommen.', [
+                'Ziel' => $target['Address'], 'MQTTGrundcode' => $reason, 'Dauerhaft' => $permanent
+            ]);
+            return ['Target' => $target, 'Visited' => $visited, 'Permanent' => $permanent];
+        }
+        throw new RuntimeException($repeated ? 'The MQTT broker redirection was stopped to avoid a loop.' : 'The MQTT broker did not provide a usable redirect target.');
+    }
+
+    private function permanentBroker(array $configured): ?array
+    {
+        $broker = json_decode($this->ReadAttributeString('PermanentBroker'), true);
+        if (!$this->ReadPropertyBoolean('FollowServerReference') || ($broker['Origin'] ?? '') !== $this->brokerOrigin($configured)) {
+            return null;
+        }
+        return BrokerEndpoint::fromReference($broker['Address'] ?? '', 0);
+    }
+
+    private function brokerOrigin(array $configured): string
+    {
+        return ($this->ReadPropertyBoolean('UseTLS') ? 'tls:' : 'tcp:') . $configured['Address'];
+    }
+
+    private function confirmPermanentBroker(string $address): void
+    {
+        $route = $this->redirectRoute();
+        if (($route['Permanent'] ?? false) && $route['Target']['Address'] === $address) {
+            $this->WriteAttributeString('PermanentBroker', json_encode([
+                'Origin' => $this->brokerOrigin($this->configuredBroker()), 'Address' => $address
+            ], JSON_THROW_ON_ERROR));
+            $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Dauerhafte MQTT-Broker-Umleitung gespeichert.', ['Ziel' => $address]);
+        }
     }
 
     private function reportConfigurationError(RuntimeException $error): void
