@@ -21,6 +21,18 @@ Binde die Library in Symcon ein und lege einen [MQTT 5 Client](Mqtt5Client/READM
 
 Der Klient unterstützt QoS 0 bis 2, persistente MQTT-Sitzungen, Topic Aliases, die erweiterte Anmeldung per SCRAM-SHA-256 und Broker-Umleitungen. Wer einen lokalen Mosquitto installieren oder verwalten möchte, kann das separate Paket **Mosquitto Broker** verwenden.
 
+### Beispiel mit mehreren dingz-Geräten
+
+Wenn deine dingz-Geräte an denselben MQTT-Broker senden, etwa an Mosquitto auf einer Synology, kannst du sie in Symcon über einen gemeinsamen **MQTT 5 Client** mit einem **MQTT 5 Socket** anbinden.
+
+![dingz-Geräte verbinden sich mit Mosquitto. Ein MQTT 5 Socket verbindet den gemeinsamen MQTT 5 Client mit dem Broker. Die einzelnen MQTT Server Geräte nutzen den Client als Gateway.](docs/images/dingz-mqtt-verbindungen.png)
+
+1. Trage im **MQTT 5 Socket** die Adresse und den Port des Brokers ein. Wähle diesen Socket im **MQTT 5 Client** unter **Gateway** aus.
+2. Öffne im **MQTT 5 Client** die Liste **Abonnements**, füge eine Zeile hinzu und trage in deren Feld **Topic-Filter** den Wert `dingz/#` ein. Damit empfängt der Client die vom Broker freigegebenen Nachrichten aus dem gesamten dingz-Topic-Zweig. Bei Bedarf kannst du die gewünschten Topic-Filter dort auch einzeln eintragen.
+3. Wähle in jeder vorhandenen Instanz **MQTT Server Gerät** unter **Gateway** denselben **MQTT 5 Client** aus. Unter **Thema** steht in jeder Geräteinstanz ihr konkretes Topic, etwa das des Bewegungsmelders mit `/event/pir/0` oder das der Lichtrückmeldung mit `/state/light/0`. Verwende jeweils den vollständigen Pfad mit Geräte-ID und Modell.
+
+Das Broker-Konto des gemeinsamen Klienten braucht Leserechte für die gewünschten Topics und Schreibrechte für die verwendeten Befehlstopics. Prüfe nach dem Umhängen den Nachrichteneingang und die Schaltbefehle der Geräte.
+
 ## Umstieg vom bisherigen Paket
 
 Bis Testing 0.58 waren Client und Socket in **Mosquitto Broker** enthalten. **MQTT5Klient verwendet für beide Module neue GUIDs.** Lege deshalb beim Umstieg einen neuen **MQTT 5 Client** und einen neuen **MQTT 5 Socket** an. Eine vorhandene Broker-Instanz kann weiterverwendet werden.
@@ -29,6 +41,8 @@ Bis Testing 0.58 waren Client und Socket in **Mosquitto Broker** enthalten. **MQ
 2. Deaktiviere den bisherigen Klienten und Socket und übernimm die Änderungen. Aktualisiere **Mosquitto Broker** auf die eigenständige Broker-Version (ab Beta 0.59) und installiere anschließend **MQTT5Klient**.
 3. Lege einen neuen **MQTT 5 Client** an und verbinde ihn unter **Gateway** mit einem neuen **MQTT 5 Socket**. Übertrage Host, Port und gegebenenfalls TLS- oder WebSocket-Einstellungen in den Socket. Trage die MQTT-Anmeldung, Client-ID, Abonnements und gegebenenfalls den Last Will im Klienten ein. Aktiviere beide Instanzen und prüfe Anmeldung, Empfang und Versand.
 4. Verbinde die bisherigen Kindinstanzen mit dem neuen Klienten und ändere die Instanz- und Variablen-IDs in Skripten, Ereignissen und Verknüpfungen. Die Skriptfunktionen behalten ihre Namen. Wenn ein Zusatzmodul kompatible Klienten anhand der Modul-GUID auswählt, braucht es Unterstützung für **MQTT5Klient**. Das betrifft zum Beispiel Z2M-Automations. Prüfe vor dem Wechsel, ob deine Version den neuen Klienten als Gateway anbietet. Lösche alte Instanzen erst nach der Prüfung und nur, wenn du ihre Variablen und Archivdaten nicht mehr benötigst.
+
+Die Änderungen der einzelnen Versionen stehen im [Changelog](CHANGELOG.md).
 
 ## Lizenz
 
