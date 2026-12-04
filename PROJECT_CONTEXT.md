@@ -38,6 +38,12 @@ WebSocket und WSS sind im MQTT 5 Socket verfügbar. Unter Windows mit Symcon 9.0
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Lokal führt `php tests/run.php` Protokoll-, Sitzungs- und Transporttests mit einer unabhängigen Loopback-Gegenstelle aus. `phpunit tests/ValidateStructureTest.php` prüft die Library und ihre beiden Module.
 
+### PHP-Lastanalyse in Symcon
+
+Kopiere den Inhalt von [MQTT5-Lastanalyse.php](docs/MQTT5-Lastanalyse.php) in ein eigenes PHP-Skript in Symcon. Speichere es und starte es einmal manuell, möglichst während der auffälligen Last. Nach fünf Minuten steht das Ergebnis unter dem Skript in der Textvariable **MQTT5-Analysebericht**. Der Skripttimer endet automatisch.
+
+Der Bericht erfasst die systemweite PHP-Skriptbelegung, die Warteschlange und Meldungen zu verworfenen Skriptaufrufen aus dem Logpuffer. Die Rangliste stellt bei einer Warteschlange oder voller Belegung die in diesen Momenten aktivsten Quellen nach oben. Andernfalls zählt die Belegung über das gesamte Messfenster. MQTT-Topic-Zahlen stammen aus Stichproben der Variablen **Letzte Nachricht**. Die Ausgabe verwendet standardmäßig anonymisierte Topic-Kennungen. Für die lokale Zuordnung kannst du `$topicsImKlartext` aktivieren.
+
 ### PHP-Last mit 34 Client-Socket-Paaren
 
 Im Lasttest unter Windows mit Symcon 9.0 und einem lokalen Mosquitto abonnierten 34 Client-Socket-Paare je ein eigenes Topic. Gegenüber dem festen 200-ms-Takt senkte der angepasste Transporttakt die gemessenen PHP-Skriptausführungen im Leerlauf von 374 auf 216 pro Sekunde. Bei rund 34 MQTT-Nachrichten pro Sekunde sanken sie von 405 auf 252, bei rund 272 Nachrichten pro Sekunde von 604 auf 457. Die höchste gleichzeitig gemessene Belegung in diesen drei Phasen sank von 15, 21 und 31 auf 8, 12 und 16 der 50 Skriptplätze. Alle Klienten blieben verbunden und erhielten die jeweils letzte Testnachricht. Das Symcon-Log meldete keine verworfene Skriptausführung.
