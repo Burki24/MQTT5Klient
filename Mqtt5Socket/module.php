@@ -249,12 +249,18 @@ class MQTT5Socket extends IPSModuleStrict
             }
             $deadline = hrtime(true) + 60_000_000;
             $packets = 0;
+            $pollPath = $this->GetBuffer('LegacyPoll') === '1' ? '/poll' : '/poll-batch';
             do {
-                [$status, $wire] = Transport::request($worker, '/poll');
+                [$status, $wire] = Transport::request($worker, $pollPath);
+                if ($status === 404 && $pollPath === '/poll-batch') {
+                    $this->SetBuffer('LegacyPoll', '1');
+                    $pollPath = '/poll';
+                    [$status, $wire] = Transport::request($worker, $pollPath);
+                }
                 if ($status === 202) {
                     return;
                 }
-                if ($status !== 200 && $status !== 204) {
+                if ($status !== 200 && $status !== 204 && $status !== 206) {
                     $reason = match ($wire) {
                         'packet-size'     => 0x95,
                         'packet-length'   => 0x81,
@@ -290,16 +296,22 @@ class MQTT5Socket extends IPSModuleStrict
                 if ($status === 204) {
                     break;
                 }
-                $packets++;
-                $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Vollständiges MQTT-Paket an den Splitter übergeben.', ['PaketBytes' => strlen($wire)]);
-                $reply = $this->notify('Frame', $token, ['Buffer' => bin2hex($wire)]);
-                if (!$this->handleReply($worker, $reply, $token)) {
-                    $this->retry($token, reply: $reply);
-                    return;
-                }
+                do {
+                    $packet = $status === 206 ? Packet::takeFrameBytes($wire) : $wire;
+                    if ($packet === null || ($status === 206 && (ord($packet[0]) & 0xfe) !== 0x30)) {
+                        throw new RuntimeException('The local MQTT transport process stopped responding.');
+                    }
+                    $packets++;
+                    $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Vollständiges MQTT-Paket an den Splitter übergeben.', ['PaketBytes' => strlen($packet)]);
+                    $reply = $this->notify('Frame', $token, ['Buffer' => bin2hex($packet)]);
+                    if (!$this->handleReply($worker, $reply, $token)) {
+                        $this->retry($token, reply: $reply);
+                        return;
+                    }
+                } while ($status === 206 && $wire !== '');
             } while (hrtime(true) < $deadline);
             // Bei einem abgearbeiteten Empfangspuffer und wenig Verkehr seltener abfragen.
-            $interval = $this->GetBuffer('FastKeepAlive') === '1' || $status === 200 || $packets >= self::BUSY_PACKET_COUNT
+            $interval = $this->GetBuffer('FastKeepAlive') === '1' || $status !== 204 || $packets >= self::BUSY_PACKET_COUNT
                 ? self::EXCHANGE_INTERVAL : self::IDLE_INTERVAL;
             if ($this->GetTimerInterval('TransportTick') !== $interval) {
                 $this->SetTimerInterval('TransportTick', $interval);
@@ -525,6 +537,7 @@ class MQTT5Socket extends IPSModuleStrict
     {
         $this->SetBuffer('Connection', '');
         $this->SetBuffer('FastKeepAlive', '');
+        $this->SetBuffer('LegacyPoll', '');
         $this->SetBuffer('QueueFirst', '');
         $this->SetBuffer('QueueSecond', '');
     }
