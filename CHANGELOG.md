@@ -4,6 +4,10 @@
 
 - **Version 1.0** ist die erste Stable-Ausgabe von **MQTT5Klient**. Wer bereits die eigenständige Beta verwendet, kann die vorhandenen Client- und Socket-Instanzen weiterverwenden. [Umstieg vom früheren kombinierten Paket](README.md#umstieg-vom-bisherigen-paket)
 
+## Fixes
+
+- **MQTT 5 Socket** benötigt bei mehreren Verbindungen weniger PHP-Skriptaufrufe. Bei hohem Nachrichtenaufkommen oder einem Keepalive von einer Sekunde fragt er den Transportprozess weiterhin im kurzen Takt ab.
+
 # 03.12.2026 - Version 0.62 (Beta)
 
 ## Neu

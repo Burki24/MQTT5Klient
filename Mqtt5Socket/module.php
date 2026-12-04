@@ -25,6 +25,9 @@ class MQTT5Socket extends IPSModuleStrict
     private const MAX_REDIRECTIONS = 5;
     private const CONNECT_INTERVAL = 1000;
     private const EXCHANGE_INTERVAL = 200;
+    private const IDLE_INTERVAL = 500;
+    private const SESSION_TICK_SECONDS = 0.5;
+    private const BUSY_PACKET_COUNT = 8;
     private const QUEUE_PART_BYTES = DataFlow::SEND_LIMIT;
     private const QUEUE_LIMIT_BYTES = 2 * self::QUEUE_PART_BYTES;
     private const INVALID_ENDPOINT = 201;
@@ -78,8 +81,11 @@ class MQTT5Socket extends IPSModuleStrict
             if ($Message === IPS_KERNELSTARTED) {
                 $this->ApplyChanges();
             } elseif ($Message === IPS_KERNELSHUTDOWN) {
-                $this->SetTimerInterval('TransportTick', 0);
-                $this->withWorker(fn () => $this->disconnect($this->mayDisconnectGracefully() ? Packet::NORMAL_DISCONNECT : ''), 5000);
+                $this->withWorker(function (): void
+                {
+                    $this->SetTimerInterval('TransportTick', 0);
+                    $this->disconnect($this->mayDisconnectGracefully() ? Packet::NORMAL_DISCONNECT : '');
+                }, 5000);
             }
         }, true, ['SymconMeldung' => $Message]);
     }
@@ -223,9 +229,9 @@ class MQTT5Socket extends IPSModuleStrict
                 return;
             }
             if ($token !== '') {
-                $now = time();
-                if ($this->GetBuffer('FastKeepAlive') === '1' || $now !== (int) $this->GetBuffer('LastTick')) {
-                    $this->SetBuffer('LastTick', (string) $now);
+                $now = hrtime(true) / 1e9;
+                if ($this->GetBuffer('FastKeepAlive') === '1' || $now - (float) $this->GetBuffer('LastSessionTick') >= self::SESSION_TICK_SECONDS) {
+                    $this->SetBuffer('LastSessionTick', (string) $now);
                     $reply = $this->notify('Tick', $token);
                     if (!$this->handleReply($worker, $reply)) {
                         $this->retry($token, reply: $reply);
@@ -242,6 +248,7 @@ class MQTT5Socket extends IPSModuleStrict
                 $this->send($worker, $outbound);
             }
             $deadline = hrtime(true) + 60_000_000;
+            $packets = 0;
             do {
                 [$status, $wire] = Transport::request($worker, '/poll');
                 if ($status === 202) {
@@ -272,9 +279,8 @@ class MQTT5Socket extends IPSModuleStrict
                 if ($token === '') {
                     $token = bin2hex(random_bytes(16));
                     $this->locked(fn () => $this->SetBuffer('Connection', $token));
-                    $this->SetBuffer('LastTick', (string) time());
+                    $this->SetBuffer('LastSessionTick', (string) (hrtime(true) / 1e9));
                     $this->SetStatus(IS_ACTIVE);
-                    $this->SetTimerInterval('TransportTick', self::EXCHANGE_INTERVAL);
                     $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'EMPFANG', 'Transportverbindung aufgebaut.');
                     if (!$this->handleReply($worker, $this->notify('Open', $token, ['Socket' => $this->InstanceID, 'Endpoint' => $worker['Endpoint'] ?? '']))) {
                         $this->retry($token);
@@ -282,8 +288,9 @@ class MQTT5Socket extends IPSModuleStrict
                     }
                 }
                 if ($status === 204) {
-                    return;
+                    break;
                 }
+                $packets++;
                 $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'SENDEN', 'Vollständiges MQTT-Paket an den Splitter übergeben.', ['PaketBytes' => strlen($wire)]);
                 $reply = $this->notify('Frame', $token, ['Buffer' => bin2hex($wire)]);
                 if (!$this->handleReply($worker, $reply, $token)) {
@@ -291,6 +298,12 @@ class MQTT5Socket extends IPSModuleStrict
                     return;
                 }
             } while (hrtime(true) < $deadline);
+            // Bei einem abgearbeiteten Empfangspuffer und wenig Verkehr seltener abfragen.
+            $interval = $this->GetBuffer('FastKeepAlive') === '1' || $status === 200 || $packets >= self::BUSY_PACKET_COUNT
+                ? self::EXCHANGE_INTERVAL : self::IDLE_INTERVAL;
+            if ($this->GetTimerInterval('TransportTick') !== $interval) {
+                $this->SetTimerInterval('TransportTick', $interval);
+            }
         } catch (TransportRequirement $error) {
             $this->reportConfigurationError($error);
         } catch (RuntimeException $error) {

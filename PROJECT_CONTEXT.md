@@ -38,6 +38,12 @@ WebSocket und WSS sind im MQTT 5 Socket verfügbar. Unter Windows mit Symcon 9.0
 
 Die CI verwendet Symcon_ModuleCI v1.0.0. Lokal führt `php tests/run.php` Protokoll-, Sitzungs- und Transporttests mit einer unabhängigen Loopback-Gegenstelle aus. `phpunit tests/ValidateStructureTest.php` prüft die Library und ihre beiden Module.
 
+### PHP-Last mit 34 Client-Socket-Paaren
+
+Im Lasttest unter Windows mit Symcon 9.0 und einem lokalen Mosquitto abonnierten 34 Client-Socket-Paare je ein eigenes Topic. Gegenüber dem festen 200-ms-Takt senkte der angepasste Transporttakt die gemessenen PHP-Skriptausführungen im Leerlauf von 374 auf 216 pro Sekunde. Bei rund 34 MQTT-Nachrichten pro Sekunde sanken sie von 405 auf 252, bei rund 272 Nachrichten pro Sekunde von 604 auf 457. Die höchste gleichzeitig gemessene Belegung in diesen drei Phasen sank von 15, 21 und 31 auf 8, 12 und 16 der 50 Skriptplätze. Alle Klienten blieben verbunden und erhielten die jeweils letzte Testnachricht. Das Symcon-Log meldete keine verworfene Skriptausführung.
+
+Eine separate TCP-Gegenstelle gab während des Nachrichtenverkehrs auf den 34 Paaren ein Keepalive von einer Sekunde vor. Der längste gemessene PINGREQ-Abstand lag bei 687 ms. Bei zwei Sekunden im Leerlauf betrug er 1.062 ms. Bei Keepalive 0 sendete der Klient während der Prüfzeit kein PINGREQ. Nach dem Stopp und Neustart von Mosquitto bauten alle 34 Paare die Verbindung und ihre Abonnements wieder auf. Eine vorgemerkte Portänderung blieb ungespeichert. Der Versand mit QoS 2 wurde nach der Wiederverbindung bestätigt und die Nachricht über das Abonnement empfangen.
+
 ### Lokaler Paketwechsel unter Symcon 9.0
 
 Eine frühere Gegenprobe mit den Modul-GUIDs des kombinierten Pakets erhielt die Instanzen beim lokalen Austausch der Library. Der Module Store verweigerte das Paket, da mindestens eine Modul-GUID der ursprünglichen Library zugeordnet war. Deshalb verwendet MQTT5Klient jetzt zwei neue Modul-GUIDs. Der Umstieg erfolgt über neue Instanzen und die manuelle Übernahme der Einstellungen. [Anleitung zum Paketwechsel](README.md#umstieg-vom-bisherigen-paket)
