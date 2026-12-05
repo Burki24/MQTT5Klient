@@ -84,6 +84,8 @@
             "Last interruption": "Letzte Unterbrechung",
             "Last interruption reason": "Grund der letzten Unterbrechung",
             "Last message": "Letzte Nachricht",
+            "Update Last message": "Letzte Nachricht aktualisieren",
+            "Topic filter for Last message (empty = all received topics)": "Topic-Filter für Letzte Nachricht (leer = alle empfangenen Topics)",
             "Subscription results": "Abo-Bestätigungen",
             "Publish confirmation": "Sendebestätigung",
             "Waiting for the MQTT 5 connection.": "Warte auf die MQTT‑5-Verbindung.",

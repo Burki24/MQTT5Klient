@@ -26,6 +26,7 @@ import (
 const (
 	packetLimit    = 1024 * 1024
 	receiveMaximum = 8
+	pollBatchLimit = 8
 	connectTimeout = 5 * time.Second
 	idleTimeout    = 30 * time.Second
 )
@@ -150,6 +151,7 @@ type transport struct {
 	ready    bool
 	failure  string
 	current  []byte
+	pending  *frame
 	held     map[uint16][]byte
 	incoming chan frame
 	outgoing chan outgoingFrame
@@ -298,7 +300,9 @@ func (t *transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	t.lastCall = time.Now()
 	switch r.URL.Path {
 	case "/poll":
-		t.poll(w)
+		t.poll(w, false)
+	case "/poll-batch":
+		t.poll(w, true)
 	case "/send":
 		wire, err := io.ReadAll(http.MaxBytesReader(w, r.Body, packetLimit))
 		if err != nil || len(wire) == 0 {
@@ -345,7 +349,7 @@ func (t *transport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (t *transport) poll(w http.ResponseWriter) {
+func (t *transport) poll(w http.ResponseWriter, batch bool) {
 	if !t.ready && t.failure == "" {
 		select {
 		case t.failure = <-t.start:
@@ -357,18 +361,17 @@ func (t *transport) poll(w http.ResponseWriter) {
 	}
 	t.current = nil
 	if t.failure == "" {
-		select {
-		case packet, ok := <-t.incoming:
-			if !ok {
-				t.failure = "tcp-closed"
-			} else if packet.err != "" {
+		if packet, ok := t.nextFrame(); ok {
+			if packet.err != "" {
 				t.failure = packet.err
+			} else if batch && isQoSZeroPublication(packet.wire) {
+				t.pollPublications(w, packet.wire)
+				return
 			} else {
 				t.current = packet.wire
 				writeFrame(w, packet.wire)
 				return
 			}
-		default:
 		}
 	}
 	if t.failure != "" {
@@ -377,6 +380,55 @@ func (t *transport) poll(w http.ResponseWriter) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (t *transport) nextFrame() (frame, bool) {
+	if t.pending != nil {
+		packet := *t.pending
+		t.pending = nil
+		return packet, true
+	}
+	select {
+	case packet, ok := <-t.incoming:
+		if !ok {
+			return frame{err: "tcp-closed"}, true
+		}
+		return packet, true
+	default:
+		return frame{}, false
+	}
+}
+
+func isQoSZeroPublication(wire []byte) bool {
+	return len(wire) != 0 && wire[0]&0xfe == 0x30
+}
+
+func (t *transport) pollPublications(w http.ResponseWriter, first []byte) {
+	packets := [][]byte{first}
+	size := len(first)
+	for len(packets) < pollBatchLimit {
+		packet, ok := t.nextFrame()
+		if !ok {
+			break
+		}
+		if packet.err != "" || !isQoSZeroPublication(packet.wire) || size+len(packet.wire) > packetLimit {
+			t.pending = &packet
+			break
+		}
+		packets = append(packets, packet.wire)
+		size += len(packet.wire)
+	}
+	if len(packets) == 1 {
+		t.current = first
+		writeFrame(w, first)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(size))
+	w.WriteHeader(http.StatusPartialContent)
+	for _, wire := range packets {
+		_, _ = w.Write(wire)
+	}
 }
 
 func (t *transport) acknowledge(w http.ResponseWriter, r *http.Request) {

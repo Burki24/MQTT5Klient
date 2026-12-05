@@ -1,4 +1,18 @@
-# Unveröffentlicht
+# 05.12.2026 - Version 1.10 (Beta)
+
+## Neu
+
+- Im **MQTT 5 Client** lässt sich **Letzte Nachricht** unter **Abonnements** abschalten oder per Topic-Filter eingrenzen. Die Aktualisierung bleibt standardmäßig aktiv. Beim Abschalten bleibt der letzte Wert erhalten. Angeschlossene Geräte erhalten weiterhin alle Nachrichten aus ihren Abonnements.
+- Die [Anleitung für dingz](README.md#beispiel-mit-mehreren-dingz-geräten) zeigt, wie mehrere Geräteinstanzen einen gemeinsamen Klienten und Socket nutzen.
+- Das [PHP-Skript zur Lastanalyse](docs/MQTT5-Lastanalyse.php) erfasst über fünf Minuten die Skriptbelegung in Symcon und zeigt die Hauptverursacher.
+
+## Fixes
+
+- Der **MQTT 5 Client** erzeugt das JSON für den Debug und **Letzte Nachricht** nur einmal pro empfangener Nachricht.
+- **MQTT 5 Socket** benötigt bei mehreren Verbindungen weniger PHP-Skriptaufrufe. Bei hohem Nachrichtenaufkommen oder einem Keepalive von einer Sekunde fragt er den Transportprozess weiterhin im kurzen Takt ab.
+- Bei mehreren aufeinanderfolgenden QoS‑0-Nachrichten kann der **MQTT 5 Socket** sie gemeinsam vom Transportprozess abholen und gesammelt an den Klienten übergeben. Geräteinstanzen erhalten jede Nachricht einzeln in der ursprünglichen Reihenfolge.
+
+# 03.12.2026 - Version 1.0
 
 ## Neu
 
