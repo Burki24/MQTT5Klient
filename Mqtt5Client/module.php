@@ -881,8 +881,8 @@ class MQTT5Client extends IPSModuleStrict
         $payload = $message['Payload'];
         $message['ReceivedAt'] = microtime(true);
         $message = $this->messageForOutput($message);
-        $this->debugMqtt('EMPFANG', $message);
         $json = json_encode($message, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->debugMqtt('EMPFANG', $json);
         $size = strlen($json);
         if ($size < self::MESSAGE_VARIABLE_LIMIT) {
             $this->DebugFlowWriteValue('LastMessage', $json, __FUNCTION__, __LINE__, false, [
@@ -910,10 +910,10 @@ class MQTT5Client extends IPSModuleStrict
         return $message;
     }
 
-    private function debugMqtt(string $event, #[SensitiveParameter] array $message): void
+    private function debugMqtt(string $event, #[SensitiveParameter] array|string $message): void
     {
         try {
-            $json = json_encode($message, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $json = is_string($message) ? $message : json_encode($message, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $bytes = strlen($json);
             $id = uniqid('mqtt-');
             $this->DebugFlowEvent(__FUNCTION__, __LINE__, $event, 'MQTT-Anwendungsnachricht im Debugkanal ausgegeben.', [

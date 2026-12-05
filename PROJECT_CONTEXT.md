@@ -54,6 +54,10 @@ Ein weiterer Vergleich unter Windows mit Symcon 9.0 prüfte die gemeinsame Abhol
 
 Mit der Bündelung betrug der längste PINGREQ-Abstand bei einem Keepalive von einer Sekunde und parallelem Nachrichtenverkehr 699 ms. Nach dem Broker-Neustart nahmen alle 34 Paare den Empfang über ihre Abonnements wieder auf. Der anschließende QoS‑2-Versand wurde bestätigt und die vorgemerkte Portänderung blieb ungespeichert.
 
+Für die Wiederverwendung desselben JSON-Texts in Debug und **Letzte Nachricht** wurde der Test auf derselben isolierten Windows-VM mit Symcon 9.0 wiederholt. Beide Stände lieferten die letzte Testnachricht an alle 34 Klienten und stellten nach dem Broker-Neustart alle Abonnements wieder her. Beim geänderten Stand betrug der längste PINGREQ-Abstand unter Last 714 ms. Der QoS‑2-Versand wurde bestätigt, die vorgemerkte Portänderung blieb ungespeichert und das Symcon-Log meldete keine verworfene Skriptausführung.
+
+Bei rund 272 Nachrichten pro Sekunde wurden vor und nach der Änderung 456 beziehungsweise 461 PHP-Skriptausführungen pro Sekunde und eine Spitzenbelegung von 16 beziehungsweise 17 der 50 Skriptplätze gemessen. Die CPU-Zeit des Symcon-Prozesses lag bei 727 beziehungsweise 1.441 ms pro Sekunde. Eine Gegenprobe in umgekehrter Reihenfolge ergab über drei Messfenster 616 bis 681 ms pro Sekunde im bisherigen und 1.531 bis 1.556 ms pro Sekunde im geänderten Stand. Die Ursache des CPU-Anstiegs ist mit diesen Prozessmessungen noch ungeklärt.
+
 ### Lokaler Paketwechsel unter Symcon 9.0
 
 Eine frühere Gegenprobe mit den Modul-GUIDs des kombinierten Pakets erhielt die Instanzen beim lokalen Austausch der Library. Der Module Store verweigerte das Paket, da mindestens eine Modul-GUID der ursprünglichen Library zugeordnet war. Deshalb verwendet MQTT5Klient jetzt zwei neue Modul-GUIDs. Der Umstieg erfolgt über neue Instanzen und die manuelle Übernahme der Einstellungen. [Anleitung zum Paketwechsel](README.md#umstieg-vom-bisherigen-paket)
