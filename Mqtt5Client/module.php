@@ -306,6 +306,8 @@ class MQTT5Client extends IPSModuleStrict
         $this->RegisterPropertyString('Password', '');
         $this->RegisterPropertyString('AuthenticationMethod', '');
         $this->RegisterPropertyString('Subscriptions', '[]');
+        $this->RegisterPropertyBoolean('UpdateLastMessage', true);
+        $this->RegisterPropertyString('LastMessageTopicFilter', '');
         $this->RegisterVariableString('Connection', $this->Translate('Connection'), '', 0);
         $this->RegisterVariableString('LastMessage', $this->Translate('Last message'), '', 1);
         $this->RegisterVariableString('SubscriptionsResult', $this->Translate('Subscription results'), '', 2);
@@ -909,21 +911,32 @@ class MQTT5Client extends IPSModuleStrict
         $message = $this->messageForOutput($message);
         $json = json_encode($message, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $this->debugMqtt('EMPFANG', $json);
-        $size = strlen($json);
-        if ($size < self::MESSAGE_VARIABLE_LIMIT) {
-            $this->DebugFlowWriteValue('LastMessage', $json, __FUNCTION__, __LINE__, false, [
-                'Quelle' => 'MQTT-Broker', 'QoS' => $message['QoS'], 'Retain' => $message['Retain'], 'NutzdatenBytes' => strlen($payload)
-            ]);
-        } else {
-            $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Die Nachricht überschreitet die Größe der Statusvariable und wird über den Datenfluss weitergegeben.', [
-                'Ziel' => 'LastMessage', 'NachrichtBytes' => $size, 'GrenzeBytes' => self::MESSAGE_VARIABLE_LIMIT
-            ]);
+        if ($this->shouldUpdateLastMessage($message['Topic'])) {
+            $size = strlen($json);
+            if ($size < self::MESSAGE_VARIABLE_LIMIT) {
+                $this->DebugFlowWriteValue('LastMessage', $json, __FUNCTION__, __LINE__, false, [
+                    'Quelle' => 'MQTT-Broker', 'QoS' => $message['QoS'], 'Retain' => $message['Retain'], 'NutzdatenBytes' => strlen($payload)
+                ]);
+            } else {
+                $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Die Nachricht überschreitet die Größe der Statusvariable und wird über den Datenfluss weitergegeben.', [
+                    'Ziel' => 'LastMessage', 'NachrichtBytes' => $size, 'GrenzeBytes' => self::MESSAGE_VARIABLE_LIMIT
+                ]);
+            }
         }
         $this->SendDataToChildren(json_encode(['DataID' => self::MESSAGE_RX, ...$message], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         $this->SendDataToChildren(json_encode([
             'DataID'  => DataFlow::NATIVE_RX, 'PacketType' => 3, 'Topic' => $message['Topic'],
             'Payload' => bin2hex($payload), 'QualityOfService' => $message['QoS'], 'Retain' => $message['Retain']
         ], JSON_THROW_ON_ERROR));
+    }
+
+    private function shouldUpdateLastMessage(string $topic): bool
+    {
+        if (!$this->ReadPropertyBoolean('UpdateLastMessage')) {
+            return false;
+        }
+        $filter = $this->ReadPropertyString('LastMessageTopicFilter');
+        return $filter === '' || Packet::matchesTopicFilter($topic, $filter);
     }
 
     private function messageForOutput(#[SensitiveParameter] array $message): array

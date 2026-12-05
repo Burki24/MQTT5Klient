@@ -250,6 +250,26 @@ final class Packet
         return true;
     }
 
+    public static function matchesTopicFilter(string $topic, string $filter): bool
+    {
+        if (str_starts_with($filter, '$share/') || !self::isTopic($filter, true)) {
+            return false;
+        }
+        if (str_starts_with($topic, '$') && ($filter[0] === '+' || $filter[0] === '#')) {
+            return false;
+        }
+        $levels = explode('/', $topic);
+        foreach (explode('/', $filter) as $index => $level) {
+            if ($level === '#') {
+                return true;
+            }
+            if (!isset($levels[$index]) || ($level !== '+' && $level !== $levels[$index])) {
+                return false;
+            }
+        }
+        return count($levels) === $index + 1;
+    }
+
     public static function field(string $value, bool $utf8): string
     {
         $length = strlen($value);

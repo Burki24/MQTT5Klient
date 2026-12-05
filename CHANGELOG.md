@@ -1,5 +1,9 @@
 # Unveröffentlicht
 
+## Neu
+
+- Die Aktualisierung von **Letzte Nachricht** lässt sich im **MQTT 5 Client** abschalten oder auf einen Topic-Filter begrenzen. Die Einstellung ist standardmäßig aktiv. Angeschlossene Geräte erhalten alle Nachrichten aus ihren Abonnements.
+
 ## Fixes
 
 - **MQTT 5 Socket** benötigt bei mehreren Verbindungen weniger PHP-Skriptaufrufe. Bei hohem Nachrichtenaufkommen oder einem Keepalive von einer Sekunde fragt er den Transportprozess weiterhin im kurzen Takt ab.

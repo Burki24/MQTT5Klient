@@ -908,6 +908,42 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $message = json_decode(GetValue($lastMessage), true);
     check($message['Topic'] === 'receive/ephemeral' && $message['Payload'] === 'pending', 'Alias-only QoS 2 must preserve the resolved topic even without session persistence.');
 
+    check(IPS_GetProperty($instance, 'UpdateLastMessage') === true && IPS_GetProperty($instance, 'LastMessageTopicFilter') === '', 'LastMessage must record all topics by default.');
+    foreach ([
+        ['house', 'house/#', true],
+        ['house//state', 'house/+/state', true],
+        ['house/state', 'house/+/state', false],
+        ['house/state', 'house', false],
+        ['House/state', 'house/#', false],
+        ['$SYS/state', '#', false],
+        ['$SYS/state', '$SYS/#', true],
+        ['house/state', '$share/group/house/#', false],
+        ['house/state', 'house/#/state', false]
+    ] as [$topic, $filter, $expected]) {
+        check(Packet::matchesTopicFilter($topic, $filter) === $expected, 'The display filter must follow MQTT topic-level rules.');
+    }
+    $previous = GetValue($lastMessage);
+    foreach ([
+        [false, '', 'house/room/state', false],
+        [true, 'house/+/state', 'house/room/telemetry', false],
+        [true, 'house/+/state', 'house/room/state', true],
+        [true, 'house/#/state', 'house/room/state', false]
+    ] as [$enabled, $filter, $topic, $updates]) {
+        IPS_SetProperty($instance, 'UpdateLastMessage', $enabled);
+        IPS_SetProperty($instance, 'LastMessageTopicFilter', $filter);
+        $client->ApplyChanges();
+        $transport('Open', token: 'last-message-filter');
+        $transport('Frame', "\x20\x03\0\0\0", 'last-message-filter');
+        $before = count($client->notifications);
+        $transport('Frame', Packet::frame(0x30, Packet::field($topic, true) . "\0display-test"), 'last-message-filter');
+        $value = GetValue($lastMessage);
+        check($updates ? $value !== $previous && json_decode($value, true)['Topic'] === $topic : $value === $previous, 'Only enabled, matching messages may update LastMessage.');
+        $delivered = array_slice($client->notifications, $before);
+        check(array_column($delivered, 'Topic') === [$topic, $topic], 'Filtering LastMessage must preserve delivery through both device interfaces.');
+        $previous = $value;
+    }
+    IPS_SetProperty($instance, 'LastMessageTopicFilter', '');
+
     $password = 'scram-suite-fixture';
     IPS_SetProperty($instance, 'Username', 'scram-user');
     IPS_SetProperty($instance, 'Password', $password);

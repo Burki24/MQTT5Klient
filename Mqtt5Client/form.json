@@ -245,6 +245,17 @@
                     }
                 }
             ]
+        },
+        {
+            "type": "CheckBox",
+            "name": "UpdateLastMessage",
+            "caption": "Update Last message"
+        },
+        {
+            "type": "ValidationTextBox",
+            "name": "LastMessageTopicFilter",
+            "caption": "Topic filter for Last message (empty = all received topics)",
+            "validate": "^(?!\\$share/)(?:#|(?:[^+#/\\x00]*|\\+)(?:/(?:[^+#/\\x00]*|\\+))*(?:/#)?)$"
         }
     ],
     "actions": [
