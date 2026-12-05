@@ -3,7 +3,7 @@
 ## Fixes
 
 - **MQTT 5 Socket** benötigt bei mehreren Verbindungen weniger PHP-Skriptaufrufe. Bei hohem Nachrichtenaufkommen oder einem Keepalive von einer Sekunde fragt er den Transportprozess weiterhin im kurzen Takt ab.
-- Bei mehreren aufeinanderfolgenden QoS‑0-Nachrichten kann der **MQTT 5 Socket** sie gemeinsam vom Transportprozess abholen. Symcon stellt jede Nachricht weiterhin einzeln und in der ursprünglichen Reihenfolge zu.
+- Bei mehreren aufeinanderfolgenden QoS‑0-Nachrichten kann der **MQTT 5 Socket** sie gemeinsam vom Transportprozess abholen und gesammelt an den Klienten übergeben. Geräteinstanzen erhalten jede Nachricht einzeln in der ursprünglichen Reihenfolge.
 
 # 03.12.2026 - Version 1.0
 

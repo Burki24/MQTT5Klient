@@ -760,6 +760,43 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
         'The protocol error reply must respect the broker packet size limit.'
     );
 
+    $token = 'ordered-qos-zero';
+    check(($transport('Open', token: $token)['FrameBatch'] ?? false) === true, 'The client must advertise batch support on its new connection.');
+    $transport('Frame', "\x20\x03\0\0\0", $token);
+    $batch = static fn (string ...$packets): array => json_decode($client->ReceiveData(json_encode([
+        'DataID' => DataFlow::RX, 'Event' => 'FrameBatch', 'Token' => $token, 'Buffers' => array_map('bin2hex', $packets)
+    ], JSON_THROW_ON_ERROR)), true, flags: JSON_THROW_ON_ERROR);
+    $topic = 'fixture/batch';
+    $alias = "\x03\x23\0\x02";
+    $first = Packet::frame(0x30, Packet::field($topic, true) . $alias . 'first');
+    $second = Packet::frame(0x31, "\0\0" . $alias . "\0\xff");
+    $before = count($client->notifications);
+    check($batch($first, $second) === ['Processed' => 2], 'A valid batch must consume both QoS 0 publications.');
+    $delivered = array_slice($client->notifications, $before);
+    $mqtt5DataID = '{8EF6815F-42F3-4259-8D45-85C1DCDB028E}';
+    check(array_column($delivered, 'DataID') === [$mqtt5DataID, DataFlow::NATIVE_RX, $mqtt5DataID, DataFlow::NATIVE_RX]
+        && $delivered[0]['Payload'] === 'first' && $delivered[1]['Payload'] === bin2hex('first')
+        && $delivered[2]['Topic'] === $topic && $delivered[2]['PayloadHex'] === '00ff' && $delivered[2]['Retain']
+        && $delivered[3]['Topic'] === $topic && $delivered[3]['Payload'] === '00ff', 'Both device interfaces must receive the individual messages in order, with the alias resolved.');
+    check(json_decode(GetValue($lastMessage), true, flags: JSON_THROW_ON_ERROR)['PayloadHex'] === '00ff', 'The second publication must update LastMessage.');
+
+    $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+    $state['outgoing'][42] = ['since' => 0, 'expected' => 'PUBCOMP'];
+    $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+    $before = count($client->notifications);
+    check(
+        $batch($first, $second) === ['Processed' => 1, 'Buffer' => '6202002a'] && count($client->notifications) === $before + 2,
+        'A pending response must be returned before processing the remainder of the batch.'
+    );
+    $transport('Frame', $second, $token);
+    check(count($client->notifications) === $before + 4, 'The socket can deliver the remainder as an individual frame.');
+
+    $before = count($client->notifications);
+    $invalid = Packet::frame(0x30, "\0\0\0");
+    $reply = $batch($first, $invalid, $second);
+    check($reply['Close'] && $reply['Processed'] === 2 && isset($reply['DisconnectPacket'])
+        && count($client->notifications) === $before + 2 && statusIs($instance, IS_INACTIVE), 'A protocol error must stop a batch after delivering its valid prefix.');
+
     IPS_SetProperty($instance, 'Subscriptions', '[{"Topic":"identified","QoS":1,"SubscriptionIdentifier":321,"RetainAsPublished":true,"RetainHandling":2},{"Topic":"legacy","QoS":0}]');
     IPS_SetProperty($instance, 'Username', '');
     IPS_SetProperty($instance, 'Password', '');

@@ -100,12 +100,15 @@ class MQTT5Client extends IPSModuleStrict
             return $this->GetBuffer('Configured') === '1' ? '{"Ready":true}' : '';
         }
         if ($event === 'Tick') {
-            return $this->receiveTransport($data);
+            $reply = $this->receiveTransport($data);
+        } else {
+            $reply = $this->DebugFlowCall(__FUNCTION__, __LINE__, fn (): array => $event === 'FrameBatch'
+                ? $this->receiveBatch($data) : $this->receiveTransport($data), false, [
+                    'Schnittstelle' => 'MQTT 5 Socket',
+                    'Ereignis'      => in_array($event, ['Open', 'Close', 'Disconnect', 'Error', 'Frame', 'FrameBatch', 'FrameError', 'Deliver'], true) ? $event : 'Unbekannt'
+                ]);
         }
-        return $this->DebugFlowCall(__FUNCTION__, __LINE__, fn (): string => $this->receiveTransport($data), false, [
-            'Schnittstelle' => 'MQTT 5 Socket',
-            'Ereignis'      => in_array($event, ['Open', 'Close', 'Disconnect', 'Error', 'Frame', 'FrameError', 'Deliver'], true) ? $event : 'Unbekannt'
-        ]);
+        return $reply === [] ? '' : json_encode($reply, JSON_THROW_ON_ERROR);
     }
 
     public function ForwardData(#[SensitiveParameter] string $JSONString): string
@@ -413,13 +416,36 @@ class MQTT5Client extends IPSModuleStrict
         return $id;
     }
 
-    private function receiveTransport(#[SensitiveParameter] array $data): string
+    private function receiveBatch(#[SensitiveParameter] array $data): array
+    {
+        $buffers = $data['Buffers'] ?? null;
+        if (!is_array($buffers) || !array_is_list($buffers) || count($buffers) < 2 || count($buffers) > DataFlow::RECEIVE_BATCH_LIMIT) {
+            return ['Close' => true];
+        }
+        $token = $data['Token'] ?? null;
+        foreach ($buffers as $index => $wire) {
+            if (!is_string($wire) || !in_array(substr($wire, 0, 2), ['30', '31'], true)) {
+                return ['Close' => true];
+            }
+            $reply = $this->receiveTransport(['Event' => 'Frame', 'Token' => $token, 'Buffer' => $wire]);
+            if ($reply === []) {
+                return [];
+            }
+            if ($reply !== ['Buffer' => '']) {
+                // Let the socket send a pending response before delivering the remaining frames.
+                return ['Processed' => $index + 1, ...$reply];
+            }
+        }
+        return ['Processed' => count($buffers)];
+    }
+
+    private function receiveTransport(#[SensitiveParameter] array $data): array
     {
         $message = null;
         $event = $data['Event'];
         $token = $data['Token'] ?? null;
         if (!is_string($token)) {
-            return '';
+            return [];
         }
         $reply = $this->locked(function () use ($data, $event, $token, &$message): array
         {
@@ -485,7 +511,7 @@ class MQTT5Client extends IPSModuleStrict
             try {
                 if ($event === 'Open' && $token !== '') {
                     $endpoint = $data['Endpoint'] ?? '';
-                    return ['Buffer' => bin2hex($this->open($session, $token, (int) ($data['Socket'] ?? 0), is_string($endpoint) ? $endpoint : ''))];
+                    return ['Buffer' => bin2hex($this->open($session, $token, (int) ($data['Socket'] ?? 0), is_string($endpoint) ? $endpoint : '')), 'FrameBatch' => true];
                 }
                 if ($token === '' || $token !== $session->state['token'] || !in_array($session->state['phase'], ['connecting', 'online'], true)) {
                     return ['Close' => true];
@@ -528,7 +554,7 @@ class MQTT5Client extends IPSModuleStrict
         if ($message !== null) {
             $this->deliver($message);
         }
-        return $reply === [] ? '' : json_encode($reply, JSON_THROW_ON_ERROR);
+        return $reply;
     }
 
     private function changeSubscription(string $topic, ?array $row): int

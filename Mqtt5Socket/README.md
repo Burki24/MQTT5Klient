@@ -4,7 +4,7 @@ Der **MQTT 5 Socket** ist die I/O-Instanz für einen [MQTT 5 Client](../Mqtt5Cli
 
 Die Bibliothek bringt den Transportprozess für Windows x64 und für Linux x64, ARM64 und ARMv7 mit. Symcon startet ihn automatisch. Bei wenig Verkehr fragt der Socket den Transportprozess alle 500 ms ab, bei hohem Nachrichtenaufkommen alle 200 ms. Beim Neuverbinden gelten die zuletzt angewendeten Einstellungen.
 
-Der Socket kann bis zu acht aufeinanderfolgende QoS‑0-Nachrichten gemeinsam abholen. In Symcon kommen sie einzeln und in derselben Reihenfolge an.
+Der Socket kann bis zu acht aufeinanderfolgende QoS‑0-Nachrichten gemeinsam vom Transportprozess abholen und gesammelt an den Klienten übergeben. Geräteinstanzen erhalten jede Nachricht einzeln in der ursprünglichen Reihenfolge.
 
 Bei einem Keepalive von einer Sekunde bleibt der Transporttakt bei 200 ms. Bei verzögerten Broker-Antworten sendet der Klient weiterhin im vereinbarten Intervall. Bleibt eine Antwort zehn Sekunden aus, schließt er die Verbindung.
 
