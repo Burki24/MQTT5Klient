@@ -23,10 +23,13 @@ final class Session
     private const SUBSCRIBE_REASONS = [0x00, 0x01, 0x02, 0x80, 0x83, 0x87, 0x8f, 0x91, 0x97, 0x9e, 0xa1, 0xa2];
     private const UNSUBSCRIBE_REASONS = [0x00, 0x11, 0x80, 0x83, 0x87, 0x8f, 0x91];
 
+    public readonly bool $upgradedKeepAlive;
+
     public function __construct(public array $state, public array $incomingAliases = [], public array $outgoingAliases = [])
     {
         // Ein beim Modulupdate ausstehender PINGREQ bleibt der Verbindung zugeordnet.
-        if (isset($this->state['ping'])) {
+        $this->upgradedKeepAlive = isset($this->state['ping']);
+        if ($this->upgradedKeepAlive) {
             $sentAt = $this->state['ping'];
             $this->state['pendingPings'] ??= $sentAt > 0 ? [hrtime(true) / 1e9 - max(0, time() - $sentAt)] : [];
             unset($this->state['ping']);

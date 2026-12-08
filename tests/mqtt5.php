@@ -780,16 +780,33 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
         && $delivered[3]['Topic'] === $topic && $delivered[3]['Payload'] === '00ff', 'Both device interfaces must receive the individual messages in order, with the alias resolved.');
     check(json_decode(GetValue($lastMessage), true, flags: JSON_THROW_ON_ERROR)['PayloadHex'] === '00ff', 'The second publication must update LastMessage.');
 
+    $writes = $client->sessionWrites;
+    check(
+        $batch($second, $second) === ['Processed' => 2] && $client->sessionWrites === $writes,
+        'An unchanged QoS 0 batch must not rewrite the session buffer.'
+    );
+
     $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
-    $state['outgoing'][42] = ['since' => 0, 'expected' => 'PUBCOMP'];
+    unset($state['pendingPings']);
+    $state['ping'] = time();
     $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+    check($batch($second, $second) === ['Processed' => 2], 'A batch must still accept a session from before the keepalive change.');
+    $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+    check(!isset($state['ping']) && count($state['pendingPings']) === 1, 'A batch must save the migrated outstanding PINGREQ.');
+
+    $client->onChildNotification = static function () use ($client, $getBuffer, $setBuffer): void
+    {
+        $state = json_decode($getBuffer->invoke($client, 'Session'), true, flags: JSON_THROW_ON_ERROR);
+        $state['outgoing'][42] = ['since' => 0, 'expected' => 'PUBCOMP'];
+        $setBuffer->invoke($client, 'Session', json_encode($state, JSON_THROW_ON_ERROR));
+    };
     $before = count($client->notifications);
     check(
-        $batch($first, $second) === ['Processed' => 1, 'Buffer' => '6202002a'] && count($client->notifications) === $before + 2,
-        'A pending response must be returned before processing the remainder of the batch.'
+        $batch($first, $second, $second) === ['Processed' => 2, 'Buffer' => '6202002a'] && count($client->notifications) === $before + 4,
+        'A session change during a child callback must be read before the next packet and the pending response must end the batch.'
     );
     $transport('Frame', $second, $token);
-    check(count($client->notifications) === $before + 4, 'The socket can deliver the remainder as an individual frame.');
+    check(count($client->notifications) === $before + 6, 'The socket can deliver the remainder as an individual frame.');
 
     $before = count($client->notifications);
     $invalid = Packet::frame(0x30, "\0\0\0");

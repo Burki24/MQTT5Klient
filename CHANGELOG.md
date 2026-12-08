@@ -1,3 +1,9 @@
+# Unveröffentlicht
+
+## Fixes
+
+- Der **MQTT 5 Client** verarbeitet gebündelte QoS‑0-Nachrichten mit weniger Aufwand für den Sitzungszustand. Angeschlossene Geräte erhalten die Nachrichten weiterhin einzeln und in der ursprünglichen Reihenfolge.
+
 # 05.12.2026 - Version 1.10 (Beta)
 
 ## Neu
