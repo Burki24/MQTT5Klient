@@ -928,10 +928,11 @@ class MQTT5Client extends IPSModuleStrict
                 ]);
             }
         }
-        $this->SendDataToChildren(json_encode(['DataID' => self::MESSAGE_RX, ...$message], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        // The MQTT 5 data flow adds only DataID to the same JSON object used by debug and LastMessage.
+        $this->SendDataToChildren(substr_replace($json, '"DataID":"' . self::MESSAGE_RX . '",', 1, 0));
         $this->SendDataToChildren(json_encode([
             'DataID'  => DataFlow::NATIVE_RX, 'PacketType' => 3, 'Topic' => $message['Topic'],
-            'Payload' => bin2hex($payload), 'QualityOfService' => $message['QoS'], 'Retain' => $message['Retain']
+            'Payload' => $message['PayloadHex'] ?? bin2hex($payload), 'QualityOfService' => $message['QoS'], 'Retain' => $message['Retain']
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -963,18 +964,14 @@ class MQTT5Client extends IPSModuleStrict
             $this->DebugFlowEvent(__FUNCTION__, __LINE__, $event, 'MQTT-Anwendungsnachricht im Debugkanal ausgegeben.', [
                 'Nachrichtenkennung' => $id, 'NachrichtBytes' => $bytes
             ]);
+            $prefix = sprintf('%s | %s | %s:%d | MQTT-Daten %s ', static::class, $event, __FUNCTION__, __LINE__, $id);
+            if ($bytes <= 16 * 1024) {
+                $this->SendDebug($prefix . '0/' . $bytes, $json, 0);
+                return;
+            }
             for ($offset = 0; $offset < $bytes; $offset += strlen($part)) {
                 $part = mb_strcut($json, $offset, 16 * 1024, 'UTF-8');
-                $this->SendDebug(sprintf(
-                    '%s | %s | %s:%d | MQTT-Daten %s %d/%d',
-                    static::class,
-                    $event,
-                    __FUNCTION__,
-                    __LINE__,
-                    $id,
-                    $offset,
-                    $bytes
-                ), $part, 0);
+                $this->SendDebug($prefix . $offset . '/' . $bytes, $part, 0);
             }
         } catch (Throwable) {
             // Ein Ausfall des Debugkanals darf die Nachrichtenzustellung nicht unterbrechen.

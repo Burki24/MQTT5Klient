@@ -493,11 +493,13 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $lastMessage = IPS_GetObjectIDByIdent('LastMessage', $instance);
     $last = json_decode(GetValue($lastMessage), true, flags: JSON_THROW_ON_ERROR);
     check($last['Payload'] === $secret && !isset($last['PayloadBase64']), 'Text must be preserved without Base64.');
+    $deviceMessage = $client->notifications[count($client->notifications) - 2];
+    check($deviceMessage === ['DataID' => '{8EF6815F-42F3-4259-8D45-85C1DCDB028E}', ...$last], 'The MQTT 5 device envelope must match LastMessage, with its DataID added.');
     check(end($client->notifications)['DataID'] === DataFlow::NATIVE_RX
         && hex2bin(end($client->notifications)['Payload']) === $secret, 'Native receivers require a HEX PUBLISH envelope.');
 
     foreach ([0 => 320, 2 => 900] as $qos => $kib) {
-        $largePayload = str_repeat('A', $kib * 1024);
+        $largePayload = str_repeat('€a', $kib * 256);
         $topic = 'fixture/large';
         $id = 42;
         $packetId = $qos === 0 ? '' : pack('n', $id);
