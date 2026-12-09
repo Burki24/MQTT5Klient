@@ -1,3 +1,11 @@
+# Unveröffentlicht
+
+## Fixes
+
+- Der **MQTT 5 Client** verarbeitet gebündelte QoS‑0-Nachrichten mit weniger Aufwand für den Sitzungszustand. Angeschlossene Geräte erhalten die Nachrichten weiterhin einzeln und in der ursprünglichen Reihenfolge.
+- Wenn eine Empfangsrunde ihr Zeitbudget ausschöpft, prüft der **MQTT 5 Socket** den Puffer früher erneut. Dadurch können wartende Nachrichten schneller an die Geräte weitergegeben werden.
+- Der **MQTT 5 Client** verwendet denselben JSON-Inhalt für Debug, **Letzte Nachricht** und den MQTT‑5-Datenfluss. Binäre Nutzdaten werden für beide Geräteformate gemeinsam in Hex umgewandelt.
+
 # 05.12.2026 - Version 1.10 (Beta)
 
 ## Neu

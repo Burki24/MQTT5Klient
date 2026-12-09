@@ -25,7 +25,9 @@ class MQTT5Socket extends IPSModuleStrict
     private const MAX_REDIRECTIONS = 5;
     private const CONNECT_INTERVAL = 1000;
     private const EXCHANGE_INTERVAL = 200;
+    private const BACKLOG_INTERVAL = 25;
     private const IDLE_INTERVAL = 500;
+    private const RECEIVE_BUDGET_NS = 60_000_000;
     private const SESSION_TICK_SECONDS = 0.5;
     private const BUSY_PACKET_COUNT = 8;
     private const QUEUE_PART_BYTES = DataFlow::SEND_LIMIT;
@@ -247,7 +249,7 @@ class MQTT5Socket extends IPSModuleStrict
                 });
                 $this->send($worker, $outbound);
             }
-            $deadline = hrtime(true) + 60_000_000;
+            $deadline = hrtime(true) + self::RECEIVE_BUDGET_NS;
             $packets = 0;
             $pollPath = $this->GetBuffer('LegacyPoll') === '1' ? '/poll' : '/poll-batch';
             do {
@@ -320,9 +322,16 @@ class MQTT5Socket extends IPSModuleStrict
                     }
                 }
             } while (hrtime(true) < $deadline);
-            // Bei einem abgearbeiteten Empfangspuffer und wenig Verkehr seltener abfragen.
-            $interval = $this->GetBuffer('FastKeepAlive') === '1' || $status !== 204 || $packets >= self::BUSY_PACKET_COUNT
-                ? self::EXCHANGE_INTERVAL : self::IDLE_INTERVAL;
+            if ($status !== 204) {
+                // Das Zeitbudget war vor einer Leermeldung erreicht. Der nächste Timer prüft den Puffer erneut.
+                $interval = self::BACKLOG_INTERVAL;
+                $this->DebugFlowEvent(__FUNCTION__, __LINE__, 'AKTION', 'Empfangsbudget erreicht. Der Empfangspuffer wird früher erneut geprüft.', [
+                    'Pakete' => $packets, 'TimerIntervallMillisekunden' => $interval
+                ]);
+            } else {
+                $interval = $this->GetBuffer('FastKeepAlive') === '1' || $packets >= self::BUSY_PACKET_COUNT
+                    ? self::EXCHANGE_INTERVAL : self::IDLE_INTERVAL;
+            }
             if ($this->GetTimerInterval('TransportTick') !== $interval) {
                 $this->SetTimerInterval('TransportTick', $interval);
             }

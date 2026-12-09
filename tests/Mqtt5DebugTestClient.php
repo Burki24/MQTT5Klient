@@ -8,6 +8,8 @@ final class Mqtt5DebugTestClient extends MQTT5Client
     public bool $acceptPublication = true;
     public array $outbound = [];
     public array $notifications = [];
+    public int $sessionWrites = 0;
+    public ?Closure $onChildNotification = null;
 
     protected function SendDataToParent(string $Data): string
     {
@@ -21,7 +23,20 @@ final class Mqtt5DebugTestClient extends MQTT5Client
     protected function SendDataToChildren(string $Data): array
     {
         $this->notifications[] = json_decode($Data, true, flags: JSON_THROW_ON_ERROR);
+        if ($this->onChildNotification !== null) {
+            $callback = $this->onChildNotification;
+            $this->onChildNotification = null;
+            $callback();
+        }
         return [];
+    }
+
+    protected function SetBuffer(string $Name, string $Data): bool
+    {
+        if ($Name === 'Session') {
+            ++$this->sessionWrites;
+        }
+        return parent::SetBuffer($Name, $Data);
     }
 
     protected function getTime(): int

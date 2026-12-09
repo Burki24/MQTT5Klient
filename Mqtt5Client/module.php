@@ -425,11 +425,12 @@ class MQTT5Client extends IPSModuleStrict
             return ['Close' => true];
         }
         $token = $data['Token'] ?? null;
+        $sessionCache = [];
         foreach ($buffers as $index => $wire) {
             if (!is_string($wire) || !in_array(substr($wire, 0, 2), ['30', '31'], true)) {
                 return ['Close' => true];
             }
-            $reply = $this->receiveTransport(['Event' => 'Frame', 'Token' => $token, 'Buffer' => $wire]);
+            $reply = $this->receiveTransport(['Event' => 'Frame', 'Token' => $token, 'Buffer' => $wire], $sessionCache);
             if ($reply === []) {
                 return [];
             }
@@ -441,7 +442,7 @@ class MQTT5Client extends IPSModuleStrict
         return ['Processed' => count($buffers)];
     }
 
-    private function receiveTransport(#[SensitiveParameter] array $data): array
+    private function receiveTransport(#[SensitiveParameter] array $data, ?array &$sessionCache = null): array
     {
         $message = null;
         $event = $data['Event'];
@@ -449,7 +450,7 @@ class MQTT5Client extends IPSModuleStrict
         if (!is_string($token)) {
             return [];
         }
-        $reply = $this->locked(function () use ($data, $event, $token, &$message): array
+        $reply = $this->locked(function () use ($data, $event, $token, &$message, &$sessionCache): array
         {
             $closing = $token !== '' && $token === $this->GetBuffer('ClosingToken');
             if ($event === 'Tick' && $closing) {
@@ -469,7 +470,7 @@ class MQTT5Client extends IPSModuleStrict
             if ($this->GetBuffer('Configured') !== '1') {
                 return [];
             }
-            $session = $this->session();
+            $session = $this->session($sessionCache);
             if ($event === 'Error' || $event === 'Close') {
                 if ($token === '' || $session->state['token'] === '' || $session->state['token'] === $token) {
                     if ($session->state['phase'] !== 'reset' || $event === 'Error' || $token === '') {
@@ -627,6 +628,7 @@ class MQTT5Client extends IPSModuleStrict
             [, $message] = Session::readPublication(...$frame);
             return ['Received' => true];
         }
+        $before = ($frame[0] === 0x30 || $frame[0] === 0x31) && $session->state['phase'] === 'online' ? clone $session : null;
         $password = $frame[0] === 0xf0 && isset($session->state['authentication']) ? $this->ReadPropertyString('Password') : null;
         $event = $session->receive($frame[0], $frame[1], $password);
         if (isset($event['redirect'])) {
@@ -725,7 +727,10 @@ class MQTT5Client extends IPSModuleStrict
             }
         }
         $packet = $this->replay($session, $event['reply'] ?? '');
-        $this->saveSession($session, $packet);
+        if ($before === null || $packet !== '' || $session->upgradedKeepAlive || $before->state !== $session->state
+            || $before->incomingAliases !== $session->incomingAliases || $before->outgoingAliases !== $session->outgoingAliases) {
+            $this->saveSession($session, $packet);
+        }
         return ['Buffer' => bin2hex($packet), ...$response];
     }
 
@@ -923,10 +928,11 @@ class MQTT5Client extends IPSModuleStrict
                 ]);
             }
         }
-        $this->SendDataToChildren(json_encode(['DataID' => self::MESSAGE_RX, ...$message], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        // The MQTT 5 data flow adds only DataID to the same JSON object used by debug and LastMessage.
+        $this->SendDataToChildren(substr_replace($json, '"DataID":"' . self::MESSAGE_RX . '",', 1, 0));
         $this->SendDataToChildren(json_encode([
             'DataID'  => DataFlow::NATIVE_RX, 'PacketType' => 3, 'Topic' => $message['Topic'],
-            'Payload' => bin2hex($payload), 'QualityOfService' => $message['QoS'], 'Retain' => $message['Retain']
+            'Payload' => $message['PayloadHex'] ?? bin2hex($payload), 'QualityOfService' => $message['QoS'], 'Retain' => $message['Retain']
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -958,18 +964,14 @@ class MQTT5Client extends IPSModuleStrict
             $this->DebugFlowEvent(__FUNCTION__, __LINE__, $event, 'MQTT-Anwendungsnachricht im Debugkanal ausgegeben.', [
                 'Nachrichtenkennung' => $id, 'NachrichtBytes' => $bytes
             ]);
+            $prefix = sprintf('%s | %s | %s:%d | MQTT-Daten %s ', static::class, $event, __FUNCTION__, __LINE__, $id);
+            if ($bytes <= 16 * 1024) {
+                $this->SendDebug($prefix . '0/' . $bytes, $json, 0);
+                return;
+            }
             for ($offset = 0; $offset < $bytes; $offset += strlen($part)) {
                 $part = mb_strcut($json, $offset, 16 * 1024, 'UTF-8');
-                $this->SendDebug(sprintf(
-                    '%s | %s | %s:%d | MQTT-Daten %s %d/%d',
-                    static::class,
-                    $event,
-                    __FUNCTION__,
-                    __LINE__,
-                    $id,
-                    $offset,
-                    $bytes
-                ), $part, 0);
+                $this->SendDebug($prefix . $offset . '/' . $bytes, $part, 0);
             }
         } catch (Throwable) {
             // Ein Ausfall des Debugkanals darf die Nachrichtenzustellung nicht unterbrechen.
@@ -1145,17 +1147,27 @@ class MQTT5Client extends IPSModuleStrict
         };
     }
 
-    private function session(): Session
+    private function session(?array &$cache = null): Session
     {
-        return new Session(json_decode($this->GetBuffer('Session'), true) ?? [
+        $buffers = [$this->GetBuffer('Session'), $this->GetBuffer('IncomingTopicAliases'), $this->GetBuffer('OutgoingTopicAliases')];
+        // Child callbacks can change the session between two deliveries.
+        if ($cache !== null && ($cache['buffers'] ?? null) === $buffers) {
+            return clone $cache['session'];
+        }
+        [$state, $incomingAliases, $outgoingAliases] = $buffers;
+        $session = new Session(json_decode($state, true) ?? [
             'phase'      => 'offline', 'lastSent' => 0, 'pendingPings' => [], 'keepAlive' => self::KEEP_ALIVE,
             'identifier' => 0, 'limits' => [], 'subscribe' => [], 'incoming' => [], 'outgoing' => [], 'token' => ''
-        ], $this->readAliases('IncomingTopicAliases'), $this->readAliases('OutgoingTopicAliases'));
+        ], $this->decodeAliases($incomingAliases), $this->decodeAliases($outgoingAliases));
+        if ($cache !== null) {
+            $cache = ['buffers' => $buffers, 'session' => clone $session];
+        }
+        return $session;
     }
 
-    private function readAliases(string $buffer): array
+    private function decodeAliases(string $json): array
     {
-        return array_map('base64_decode', json_decode($this->GetBuffer($buffer), true) ?? []);
+        return array_map('base64_decode', json_decode($json, true) ?? []);
     }
 
     private function sessionExpired(Session $session): bool
