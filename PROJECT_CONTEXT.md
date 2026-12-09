@@ -64,6 +64,16 @@ Für die gesammelte Übergabe vom Socket an den Klienten prüfte der lokale Wind
 
 Bei rund 272 Nachrichten pro Sekunde sanken im Vergleichslauf ohne angeschlossene Geräte die PHP-Skriptausführungen von 455 auf 326 pro Sekunde, mit den 34 Testgeräten von 947 auf 820. Die gemessene CPU-Zeit des Symcon-Prozesses sank in diesen beiden Szenarien von 688 auf 551 und von 1.145 auf 940 ms pro Sekunde. Beide Pakete hatten denselben gesetzten UTC-Zeitstempel und die jeweiligen Klientendateien waren in OPcache. Symcon meldete im Test keine verworfene Skriptausführung.
 
+### Synthetischer Vergleich von MQTT5Klient 1.14 und 1.15
+
+Im ersten Vergleich der beiden Versionen in der UTC-Test-VM lag der aus dem ZIP übernommene Änderungszeitpunkt der PHP-Dateien von 1.15 während beider Messreihen in der Zukunft. Die Gegenprobe unter Windows mit Symcon 9.0 nutzte bytegleichen 1.15-Code. Mit zukünftigem Zeitstempel fehlten die Dateien für Klient, Socket, Sitzung und Debug-Helfer in PHP OPcache. Bei rund 31 Skriptausführungen pro Sekunde benötigte der Symcon-Hauptprozess im Leerlauf 77,6 ms CPU-Zeit pro Sekunde. Nach der Korrektur waren die vier Dateien im Cache. Die CPU-Zeit lag bei 39,0 ms/s für 1.15 und 38,8 ms/s für 1.14.
+
+Für synthetische Paketvergleiche setzt der lokale Testablauf nach dem Entpacken alle PHP-Dateien beider Varianten auf denselben vergangenen UTC-Zeitpunkt. Er prüft die Dateiinhalte per SHA-256 und vor dem Senden der Prüfnachrichten die Cache-Aufnahme von Klient, Socket, Sitzung und Debug-Helfer im gestarteten Symcon. Für einen CPU-Vergleich benötigen beide Varianten einen bestätigten Cache-Status.
+
+Mit zwei Klient-Socket-Paaren, 186 Prüfgeräten, lokalem Mosquitto 2.1.4 und aktivem **Letzte Nachricht** stellten beide Versionen bei Normallast und Lastspitzen alle Nachrichten in der erwarteten Reihenfolge zu. Die p95-Latenz lag bei Normallast bei 518 ms für 1.14 und 511 ms für 1.15, bei Lastspitzen bei 1.364 ms und 1.257 ms. Die CPU-Zeit unter Überlast schwankte zwischen 240,3 und 274,3 ms/s für 1.14 und zwischen 279,3 und 361,4 ms/s für 1.15. In der Gegenprobe mit umgekehrter Reihenfolge stellten beide Versionen nach 30 Sekunden alle 2.232 Nachrichten zu.
+
+Die isolierte PHP-Messung mit 8.5.10 verglich die drei Formatierungsschritte bei identischem Ausgabeinhalt. Das Hinzufügen der DataID zum fertigen JSON und die Wiederverwendung des Hex-Texts für Binärdaten sparten einen zweiten Formatierungsschritt. Bei kurzen Debugmeldungen war die Ersparnis gering. Bei langen Meldungen bestimmte das UTF-8-sichere Teilen weiterhin den Aufwand. Die gemessenen Zeiten der Einzelschritte gelten für die Formatierung. Die CPU-Zeit des Symcon-Prozesses umfasst auch Transport, Geräteverarbeitung und die übrigen PHP-Aufrufe.
+
 ### Lokaler Paketwechsel unter Symcon 9.0
 
 Eine frühere Gegenprobe mit den Modul-GUIDs des kombinierten Pakets erhielt die Instanzen beim lokalen Austausch der Library. Der Module Store verweigerte das Paket, da mindestens eine Modul-GUID der ursprünglichen Library zugeordnet war. Deshalb verwendet MQTT5Klient jetzt zwei neue Modul-GUIDs. Der Umstieg erfolgt über neue Instanzen und die manuelle Übernahme der Einstellungen. [Anleitung zum Paketwechsel](README.md#umstieg-vom-bisherigen-paket)
