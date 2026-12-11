@@ -40,3 +40,7 @@ Bei `0x9C` bleibt die Umleitung vorübergehend, auch wenn weitere Ziele in der K
 Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LICENSE).
 Für die eingebundene Go-Standardbibliothek gelten die [Go-Lizenz](runtime/GO-LICENSE) und die [Patentfreigabe](runtime/GO-PATENTS).
 Für die eingebundene WebSocket-Bibliothek gilt die [Lizenz von coder/websocket](runtime/CODER-WEBSOCKET-LICENSE).
+
+## Spenden
+
+In der Instanzkonfiguration öffnet das PayPal-Logo unter **Spenden / Schenkung** die PayPal.Me-Seite des Autors.

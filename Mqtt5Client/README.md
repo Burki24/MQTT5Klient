@@ -135,3 +135,7 @@ Erkennt der Klient ein ungültiges MQTT-Paket, zeigt **Verbindung** den Fehler m
 ## Lizenz
 
 Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LICENSE).
+
+## Spenden
+
+In der Instanzkonfiguration öffnet das PayPal-Logo unter **Spenden / Schenkung** die PayPal.Me-Seite des Autors.
