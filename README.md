@@ -9,6 +9,8 @@
 
 MQTT5Klient verbindet Symcon mit einem vorhandenen lokalen oder entfernten MQTT‑5-Broker. Die Library enthält den Splitter **MQTT 5 Client** und die I/O-Instanz **MQTT 5 Socket**.
 
+Skripte und Module können [empfangene Nachrichten lokal beobachten](Mqtt5Client/README.md#lokale-nachrichtenbeobachtung). Bestehende Verbindungen und Abonnements können Sie unverändert weiterverwenden.
+
 ## Voraussetzungen
 
 - Symcon ab 9.0

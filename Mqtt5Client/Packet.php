@@ -255,6 +255,12 @@ final class Packet
         if (str_starts_with($filter, '$share/') || !self::isTopic($filter, true)) {
             return false;
         }
+        return self::matchesValidatedFilter($topic, $filter);
+    }
+
+    /** Der Aufrufer hat den Filter bereits geprüft und bei einem Shared-Abo den Gruppennamen entfernt. */
+    public static function matchesValidatedFilter(string $topic, string $filter): bool
+    {
         if (str_starts_with($topic, '$') && ($filter[0] === '+' || $filter[0] === '#')) {
             return false;
         }

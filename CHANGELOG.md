@@ -2,6 +2,8 @@
 
 ## Neu
 
+- Skripte und Module können die letzte eingegangene Nachricht pro Topic lokal abfragen. Die Beobachtung nutzt vorhandene Abonnements und funktioniert auch mit Binärdaten. Bestehende Instanzen bleiben verbunden und behalten ihre Einstellungen.
+
 - Unter **Spenden / Schenkung** öffnet das PayPal-Logo in jeder Instanzkonfiguration die PayPal.Me-Seite des Autors.
 
 ## Fixes

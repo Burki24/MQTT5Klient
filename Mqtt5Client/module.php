@@ -8,11 +8,13 @@ use Burki24\MosquittoBroker\Mqtt5\ProtocolError;
 use Burki24\MosquittoBroker\Mqtt5\ScramSha256;
 use Burki24\MosquittoBroker\Mqtt5\Session;
 use Burki24\MosquittoBroker\Mqtt5\SessionFrames;
+use Burki24\MosquittoBroker\Mqtt5\TopicObserver;
 use Burki24\SymconModuleHelper\DebugFlowHelper;
 
 require_once __DIR__ . '/Packet.php';
 require_once __DIR__ . '/Session.php';
 require_once __DIR__ . '/SessionFrames.php';
+require_once __DIR__ . '/TopicObserver.php';
 require_once __DIR__ . '/../libs/Mqtt5DataFlow.php';
 if (!trait_exists(DebugFlowHelper::class, false)) {
     require_once __DIR__ . '/../libs/helper/DebugFlowHelper.php';
@@ -21,6 +23,7 @@ if (!trait_exists(DebugFlowHelper::class, false)) {
 class MQTT5Client extends IPSModuleStrict
 {
     use DebugFlowHelper;
+    use TopicObserver;
 
     private const MESSAGE_RX = '{8EF6815F-42F3-4259-8D45-85C1DCDB028E}';
     private const KEEP_ALIVE = 30;
@@ -537,6 +540,7 @@ class MQTT5Client extends IPSModuleStrict
                     $response = $this->receiveFrame($session, $data['Buffer'] ?? null, $event === 'Deliver', $message);
                     if ($message !== null) {
                         $this->rememberZigbeeBridgeTopic($message);
+                        $this->observePublication($message);
                     }
                     return $response;
                 }
@@ -1213,6 +1217,7 @@ class MQTT5Client extends IPSModuleStrict
             ]);
         }
         $this->SetBuffer('ZigbeeBridgeTopics', '');
+        $this->SetBuffer('ObservedMessages', '');
     }
 
     private function reset(string $phase = 'offline'): void

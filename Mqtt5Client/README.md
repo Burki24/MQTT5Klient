@@ -113,6 +113,30 @@ Für parallele Sendungen verwenden PHP-Skripte bei QoS 1 oder 2 `MOSQ5_PublishTr
 
 `MOSQ5_GetZigbeeBridgeTopics($instanceID)` liefert die als online gemeldeten, einstufigen Zigbee2MQTT-Basistopics der aktuellen Sitzung. Dafür muss ein vorhandenes Abonnement die jeweiligen `<Basistopic>/bridge/state`-Meldungen empfangen. Nach dem Start einer neuen Sitzung liefern gespeicherte Statusmeldungen die Liste erneut. Pro Client werden bis zu 256 Einträge gehalten.
 
+### Lokale Nachrichtenbeobachtung
+
+Ein Skript oder Modul kann sich die letzte passende Nachricht je Topic merken lassen. Der Klient verwendet ausschließlich Nachrichten, die er ohnehin erhält. Die Registrierung erzeugt kein neues Abonnement und holt keine älteren Nachrichten vom Broker ab.
+
+```php
+$name = 'example.temperature';
+if (MOSQ5_RegisterTopicObserver($instanceID, $name, 'room/+/temperature')) {
+    foreach (MOSQ5_GetObservedMessages($instanceID, $name) as $message) {
+        $topic = $message['Topic'];
+        $payload = hex2bin($message['PayloadHex']);
+    }
+}
+```
+
+- `MOSQ5_RegisterTopicObserver($instanceID, $name, $filter)` liefert bei Erfolg `true`. Wählen Sie pro Anwendung einen eigenen Namen mit 1 bis 64 Zeichen aus Buchstaben (ASCII), Ziffern, Punkt, Doppelpunkt, Unterstrich oder Bindestrich. Derselbe Name mit demselben Filter behält die Werte. Ein Filterwechsel beginnt eine neue Beobachtung. Ungültige Angaben oder fehlender Platz ergeben `false`. Bei einem gemeinsamen Abonnement zählt der Filter hinter dem Gruppennamen.
+- `MOSQ5_GetObservedMessages($instanceID, $name)` liefert eine Liste mit `Topic`, `PayloadHex`, `QoS`, `Retain` und `ExpiresAt` (Unix-Zeit in Sekunden, 0 bedeutet unbegrenzt). Auch leere Nutzdaten erscheinen in der Liste. Offline, bei unbekanntem Namen oder ohne gültige Meldung ist die Liste leer.
+- `MOSQ5_UnregisterTopicObserver($instanceID, $name)` entfernt eine Registrierung und liefert `true`, wenn sie vorhanden war.
+
+Pro Client teilen sich höchstens 16 Beobachter 128 KiB für Filter und weitere 128 KiB für bis zu 256 Nachrichten einschließlich der Hex-Darstellung und Metadaten. Bei Platzbedarf entfallen die ältesten Einträge. Übergroße oder abgelaufene Nachrichten verdrängen den vorherigen Wert desselben Topics. Die normale Weiterleitung bleibt erhalten.
+
+Eine fortgesetzte MQTT-Sitzung behält die Einträge. Eine neue Sitzung beginnt mit leeren Nachrichtenlisten. Nach einem Symcon-Neustart registriert die Anwendung ihre Filter erneut. Zigbee2MQTT erledigt dies automatisch.
+
+### Sendestatus
+
 Mit `MOSQ5_GetPublishStatus($instanceID, $reference)` können Skripte die nächste Aktion vom Feld `Status` abhängig machen.
 
 | `Status` | Bedeutung | Zusätzliche Felder |

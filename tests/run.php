@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/stubs/autoload.php';
 require_once __DIR__ . '/mqtt5.php';
+require_once __DIR__ . '/TopicObserverTest.php';
 
 function check(bool $result, string $description): void
 {
@@ -64,6 +65,7 @@ $library = json_decode(file_get_contents($root . '/library.json'), true, 512, JS
 IPS\Kernel::reset();
 checkMqtt5Debug($root . '/Mqtt5Client', $library['id']);
 checkMqtt5PersistentSession($root . '/Mqtt5Client', $library['id']);
+checkTopicObservers();
 if ((PHP_OS_FAMILY === 'Windows' && strtolower(php_uname('m')) === 'amd64')
     || (PHP_OS_FAMILY === 'Linux' && in_array(strtolower(php_uname('m')), ['x86_64', 'aarch64', 'arm64', 'armv7l', 'armv8l'], true))) {
     checkMqtt5Transport();

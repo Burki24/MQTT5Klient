@@ -2,6 +2,10 @@
 
 MQTT5Klient verbindet Symcon ab 9.0 als MQTT‑5-Klienten mit einem vorhandenen Broker. Der Splitter verarbeitet die Sitzung und MQTT-Pakete. Der Socket verwaltet die Verbindung und seinen eigenen Transportprozess. Beide Module werden gemeinsam ausgeliefert. Die Architektur und die Anforderungen an den Paketwechsel liegen in der [Entscheidung zur Client-Library](docs/adr/0001-mqtt5-client-and-socket.md).
 
+## Grenze zwischen MQTT und Anwendung
+
+MQTT5Klient ist ein universeller MQTT-5-Protokollclient. Die Anwendungsbibliotheken bestimmen Topic-Strukturen, Nutzdatenformate, Gerätezuordnungen und fachliche Zustände. Neue Schnittstellen des Klienten müssen ohne Wissen über einzelne Anwendungen nutzbar sein. Die bestehende Funktion `MOSQ5_GetZigbeeBridgeTopics` bleibt während der Umstellung für veröffentlichte Aufrufer erhalten. Die [Entscheidung zur lokalen Nachrichtenbeobachtung](docs/adr/0002-topic-observers.md) beschreibt den Übergang.
+
 ## Verbindlicher Fahrplan für MQTT‑5-Konformität
 
 Dieser Fahrplan ist die verbindliche Grundlage für die Weiterentwicklung des MQTT‑5-Klienten ab Beta 0.39. Zielversion ist Symcon 9.0. Zuerst werden die Pflichtanforderungen für den eigenen TCP/TLS-Transport umgesetzt und nachgewiesen. Die Zuordnung zu den Abschnitten der [OASIS-MQTT‑5-Spezifikation](https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html) beginnt bei Schritt 1.
