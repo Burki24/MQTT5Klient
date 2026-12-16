@@ -1,5 +1,13 @@
 # MQTT 5 Client
 
+[![Symcon](https://img.shields.io/badge/Symcon-PHPModul-brown.svg)](https://www.symcon.de)
+[![Modulversion](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FBurki24%2FMQTT5Klient%2Frefs%2Fheads%2Fdev%2Flibrary.json&query=%24.version&label=Modulversion&color=blue)](https://github.com/Burki24/MQTT5Klient/blob/dev/library.json)
+[![Symcon Version](https://img.shields.io/badge/Symcon%20Version-9.0%2B-blue.svg)](../library.json)
+[![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-brightgreen.svg)](../LICENSE)
+[![Check Style](https://github.com/Burki24/MQTT5Klient/actions/workflows/style.yml/badge.svg?branch=dev)](https://github.com/Burki24/MQTT5Klient/actions/workflows/style.yml?query=branch%3Adev)
+[![Tests](https://github.com/Burki24/MQTT5Klient/actions/workflows/tests.yml/badge.svg?branch=dev)](https://github.com/Burki24/MQTT5Klient/actions/workflows/tests.yml?query=branch%3Adev)
+[![PayPal.Me](https://img.shields.io/badge/PayPal-Me-lightblue.svg)](#spenden)
+
 Der MQTT‑5-Klient sendet und empfängt Nachrichten in Symcon ab 9.0. Die Instanz ist ein Splitter und verwendet einen verbundenen [MQTT 5 Socket](../Mqtt5Socket/README.md) als I/O.
 
 ## Einrichtung
@@ -168,3 +176,5 @@ Der Modulquellcode steht unter der [PolyForm Noncommercial License 1.0.0](../LIC
 ## Spenden
 
 In der Instanzkonfiguration öffnet das PayPal-Logo unter **Spenden / Schenkung** die PayPal.Me-Seite des Autors.
+
+[![PayPal.Me](https://img.shields.io/badge/PayPal-Me-lightblue.svg)](https://www.paypal.me/BurkhardKneiseler)
