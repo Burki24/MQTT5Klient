@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Burki24\MosquittoBroker\Mqtt5\DataFlow;
+use Burki24\MosquittoBroker\Mqtt5\LegacyDiscovery;
 use Burki24\MosquittoBroker\Mqtt5\Packet;
 use Burki24\MosquittoBroker\Mqtt5\ProtocolError;
 use Burki24\MosquittoBroker\Mqtt5\ScramSha256;
@@ -15,6 +16,7 @@ require_once __DIR__ . '/Packet.php';
 require_once __DIR__ . '/Session.php';
 require_once __DIR__ . '/SessionFrames.php';
 require_once __DIR__ . '/TopicObserver.php';
+require_once __DIR__ . '/LegacyDiscovery.php';
 require_once __DIR__ . '/../libs/Mqtt5DataFlow.php';
 if (!trait_exists(DebugFlowHelper::class, false)) {
     require_once __DIR__ . '/../libs/helper/DebugFlowHelper.php';
@@ -23,6 +25,7 @@ if (!trait_exists(DebugFlowHelper::class, false)) {
 class MQTT5Client extends IPSModuleStrict
 {
     use DebugFlowHelper;
+    use LegacyDiscovery;
     use TopicObserver;
 
     private const MESSAGE_RX = '{8EF6815F-42F3-4259-8D45-85C1DCDB028E}';
@@ -31,7 +34,6 @@ class MQTT5Client extends IPSModuleStrict
     private const MESSAGE_VARIABLE_LIMIT = 1024 * 1024;
     private const PUBLISH_RESULT_LIFETIME = 300;
     private const PUBLISH_RESULT_LIMIT = 512;
-    private const ZIGBEE_BRIDGE_LIMIT = 256;
     private const SESSION_EXPIRY_NEVER = 4294967295;
 
     public function Create(): void
@@ -218,22 +220,6 @@ class MQTT5Client extends IPSModuleStrict
     public function GetSubscriptionConfirmation(int $PacketId): array
     {
         return json_decode($this->GetBuffer('SubscriptionConfirmations'), true)[$PacketId] ?? [];
-    }
-
-    public function GetZigbeeBridgeTopics(): array
-    {
-        return $this->locked(function (): array
-        {
-            if ($this->session()->state['phase'] !== 'online') {
-                return [];
-            }
-            $now = time();
-            $observed = json_decode($this->GetBuffer('ZigbeeBridgeTopics'), true) ?? [];
-            return array_values(array_map(
-                static fn (string $topic): string => strstr($topic, '/', true),
-                array_keys(array_filter($observed, static fn (int $expires): bool => $expires === 0 || $expires > $now))
-            ));
-        });
     }
 
     public function GetPublishConfirmation(string $Reference): array
@@ -539,7 +525,7 @@ class MQTT5Client extends IPSModuleStrict
                 if ($event === 'Frame' || $event === 'Deliver') {
                     $response = $this->receiveFrame($session, $data['Buffer'] ?? null, $event === 'Deliver', $message);
                     if ($message !== null) {
-                        $this->rememberZigbeeBridgeTopic($message);
+                        $this->observeLegacyPublication($message);
                         $this->observePublication($message);
                     }
                     return $response;
@@ -893,26 +879,6 @@ class MQTT5Client extends IPSModuleStrict
         $this->SetBuffer($buffer, json_encode(array_slice($entries, -self::PUBLISH_RESULT_LIMIT, null, true), JSON_THROW_ON_ERROR));
     }
 
-    private function rememberZigbeeBridgeTopic(#[SensitiveParameter] array $message): void
-    {
-        $topic = $message['Topic'];
-        $payload = $message['Payload'];
-        if (strlen($topic) > 1024 || preg_match('~^[^/]+/bridge/state$~D', $topic) !== 1 || strlen($payload) > 1024) {
-            return;
-        }
-        $state = json_decode($payload, true)['state'] ?? null;
-        if ($payload !== '' && !in_array($state, ['online', 'offline'], true)) {
-            return;
-        }
-        $observed = json_decode($this->GetBuffer('ZigbeeBridgeTopics'), true) ?? [];
-        unset($observed[$topic]);
-        $remaining = $message['Properties']['MessageExpiryInterval'] ?? null;
-        if ($state === 'online' && $remaining !== 0) {
-            $observed[$topic] = $remaining === null ? 0 : time() + $remaining;
-        }
-        $this->SetBuffer('ZigbeeBridgeTopics', json_encode(array_slice($observed, -self::ZIGBEE_BRIDGE_LIMIT, null, true), JSON_THROW_ON_ERROR));
-    }
-
     private function deliver(#[SensitiveParameter] array $message): void
     {
         $payload = $message['Payload'];
@@ -1216,7 +1182,7 @@ class MQTT5Client extends IPSModuleStrict
                 'Anzahl' => count($aborted)
             ]);
         }
-        $this->SetBuffer('ZigbeeBridgeTopics', '');
+        $this->SetBuffer('LegacyObservations', '');
         $this->SetBuffer('ObservedMessages', '');
     }
 

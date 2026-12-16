@@ -4,7 +4,7 @@ MQTT5Klient verbindet Symcon ab 9.0 als MQTT‑5-Klienten mit einem vorhandenen 
 
 ## Grenze zwischen MQTT und Anwendung
 
-MQTT5Klient ist ein universeller MQTT-5-Protokollclient. Die Anwendungsbibliotheken bestimmen Topic-Strukturen, Nutzdatenformate, Gerätezuordnungen und fachliche Zustände. Neue Schnittstellen des Klienten müssen ohne Wissen über einzelne Anwendungen nutzbar sein. Die bestehende Funktion `MOSQ5_GetZigbeeBridgeTopics` bleibt während der Umstellung für veröffentlichte Aufrufer erhalten. Die [Entscheidung zur lokalen Nachrichtenbeobachtung](docs/adr/0002-topic-observers.md) beschreibt den Übergang.
+MQTT5Klient ist ein universeller MQTT-5-Protokollclient. Die Anwendungsbibliotheken bestimmen Topic-Strukturen, Nutzdatenformate, Gerätezuordnungen und fachliche Zustände. Neue Schnittstellen des Klienten müssen ohne Wissen über einzelne Anwendungen nutzbar sein. Die veraltete Funktion `MOSQ5_GetZigbeeBridgeTopics` bleibt in 1.x für veröffentlichte Aufrufer im Übergangsadapter `LegacyDiscovery` erhalten. Neue Anwendungen verwenden die generischen Beobachter und bei Bedarf `MOSQ5_GetTopicObserverSnapshot`. Der Übergangsadapter darf um keine weiteren Anwendungsfunktionen ergänzt werden. Die [Entscheidung zur lokalen Nachrichtenbeobachtung](docs/adr/0002-topic-observers.md) beschreibt den Übergang.
 
 ## Verbindlicher Fahrplan für MQTT‑5-Konformität
 

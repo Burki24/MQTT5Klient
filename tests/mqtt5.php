@@ -626,6 +626,9 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $bridgeState('irrelevant/state', '{"state":"online"}');
     $bridgeState('expired/bridge/state', '{"state":"online"}', "\x05\x02\0\0\0\0");
     check($client->GetZigbeeBridgeTopics() === ['first', 'second'], 'Discovery must expose only live Zigbee2MQTT base topics.');
+    check($client->RegisterTopicObserver('late', '+/bridge/state'), 'Discovery may start during an active session.');
+    check($client->GetObservedMessages('late') === [], 'Late registration alone must not replay old publications.');
+    check(array_column($client->GetTopicObserverSnapshot('late'), 'Topic') === ['first/bridge/state', 'second/bridge/state'], 'A late snapshot must include the initial reports.');
     $bridgeState('first/bridge/state', '{"state":"offline"}');
     check($client->GetZigbeeBridgeTopics() === ['second'], 'An offline bridge must disappear even when its state is seen during the session.');
     $bridgeState('second/bridge/state', '');
@@ -633,7 +636,8 @@ function checkMqtt5Debug(string $modulePath, string $libraryId): void
     $bridgeState('first/bridge/state', '{"state":"online"}');
     $transport('Open');
     $transport('Frame', "\x20\x03\x00\x00\x00");
-    check($client->GetZigbeeBridgeTopics() === [], 'A new session must not expose stale bridge states.');
+    check($client->GetZigbeeBridgeTopics() === [] && $client->GetTopicObserverSnapshot('late') === [], 'A new session must not expose stale bridge states.');
+    check($client->UnregisterTopicObserver('late'), 'Legacy readers must remain independent of observers.');
     $bridgeState('first/bridge/state', '{"state":"online"}');
     check($client->GetZigbeeBridgeTopics() === ['first'], 'Retained bridge states must repopulate discovery after reconnect.');
 

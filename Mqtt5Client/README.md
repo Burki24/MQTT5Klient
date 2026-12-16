@@ -111,7 +111,9 @@ Für parallele Sendungen verwenden PHP-Skripte bei QoS 1 oder 2 `MOSQ5_PublishTr
 
 `MOSQ5_GetBrokerCapabilities($instanceID)` liefert bei aktiver MQTT-Verbindung `MaximumQoS`, `MaximumPacketSize` (Bytes oder `null`, wenn der Broker keine Grenze meldet), `ReceiveMaximum` und `RetainAvailable`. Ohne aktive MQTT-Verbindung liefert die Funktion ein leeres Array.
 
-`MOSQ5_GetZigbeeBridgeTopics($instanceID)` liefert die als online gemeldeten, einstufigen Zigbee2MQTT-Basistopics der aktuellen Sitzung. Dafür muss ein vorhandenes Abonnement die jeweiligen `<Basistopic>/bridge/state`-Meldungen empfangen. Nach dem Start einer neuen Sitzung liefern gespeicherte Statusmeldungen die Liste erneut. Pro Client werden bis zu 256 Einträge gehalten.
+**Veraltet, in 1.x weiterhin verfügbar.** `MOSQ5_GetZigbeeBridgeTopics($instanceID)` liefert die als online gemeldeten, einstufigen Zigbee2MQTT-Basistopics der aktuellen Sitzung. Dafür muss ein vorhandenes Abonnement die jeweiligen `<Basistopic>/bridge/state`-Meldungen empfangen. Nach dem Start einer neuen Sitzung liefern gespeicherte Statusmeldungen die Liste erneut. Pro Client werden bis zu 256 Einträge gehalten.
+
+Bestehende Skripte können die Funktion weiter aufrufen. Für neue Skripte registrieren Sie mit `MOSQ5_RegisterTopicObserver` einen Filter und lesen mit `MOSQ5_GetTopicObserverSnapshot` die verfügbaren Meldungen. Für Zigbee2MQTT lautet der Filter `+/bridge/state`. Die Anwendung wertet den Status selbst aus. Die aktuelle Zigbee2MQTT-Discovery übernimmt dies automatisch. Eine Entfernung der alten Funktion kommt frühestens in einer angekündigten Hauptversion infrage.
 
 ### Lokale Nachrichtenbeobachtung
 
@@ -129,9 +131,12 @@ if (MOSQ5_RegisterTopicObserver($instanceID, $name, 'room/+/temperature')) {
 
 - `MOSQ5_RegisterTopicObserver($instanceID, $name, $filter)` liefert bei Erfolg `true`. Wählen Sie pro Anwendung einen eigenen Namen mit 1 bis 64 Zeichen aus Buchstaben (ASCII), Ziffern, Punkt, Doppelpunkt, Unterstrich oder Bindestrich. Derselbe Name mit demselben Filter behält die Werte. Ein Filterwechsel beginnt eine neue Beobachtung. Ungültige Angaben oder fehlender Platz ergeben `false`. Bei einem gemeinsamen Abonnement zählt der Filter hinter dem Gruppennamen.
 - `MOSQ5_GetObservedMessages($instanceID, $name)` liefert eine Liste mit `Topic`, `PayloadHex`, `QoS`, `Retain` und `ExpiresAt` (Unix-Zeit in Sekunden, 0 bedeutet unbegrenzt). Auch leere Nutzdaten erscheinen in der Liste. Offline, bei unbekanntem Namen oder ohne gültige Meldung ist die Liste leer.
+- `MOSQ5_GetTopicObserverSnapshot($instanceID, $name)` liefert dasselbe Format. Diese Abfrage berücksichtigt zusätzlich passende Meldungen, die bereits vor der Registrierung durch andere Beobachter desselben Klienten im Speicher liegen. Pro Topic erscheint höchstens ein Eintrag. Der Aufruf ändert weder den Beobachtungsbeginn noch die Abonnements. Ohne Registrierung, während einer Unterbrechung oder ohne passende Meldung ist das Ergebnis leer. Die Abfrage kann beim Broker gespeicherte, lokal noch nicht empfangene Meldungen nicht nachladen.
 - `MOSQ5_UnregisterTopicObserver($instanceID, $name)` entfernt eine Registrierung und liefert `true`, wenn sie vorhanden war.
 
 Pro Client teilen sich höchstens 16 Beobachter 128 KiB für Filter und weitere 128 KiB für bis zu 256 Nachrichten einschließlich der Hex-Darstellung und Metadaten. Bei Platzbedarf entfallen die ältesten Einträge. Übergroße oder abgelaufene Nachrichten verdrängen den vorherigen Wert desselben Topics. Die normale Weiterleitung bleibt erhalten.
+
+In 1.x hält der Klient die bisherigen Statusmeldungen für ältere Aufrufer separat vor. Sie belegen keinen der 16 Plätze. Auch diese Nachrichten stehen einem passenden Filter über `MOSQ5_GetTopicObserverSnapshot` zur Verfügung.
 
 Eine fortgesetzte MQTT-Sitzung behält die Einträge. Eine neue Sitzung beginnt mit leeren Nachrichtenlisten. Nach einem Symcon-Neustart registriert die Anwendung ihre Filter erneut. Zigbee2MQTT erledigt dies automatisch.
 

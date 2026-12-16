@@ -2,6 +2,7 @@
 
 ## Neu
 
+- Mit `MOSQ5_GetTopicObserverSnapshot` können Anwendungen bereits lokal beobachtete Meldungen zu ihrem Filter abfragen. Die ältere Funktion `MOSQ5_GetZigbeeBridgeTopics` ist veraltet und bleibt für vorhandene Skripte und Module in 1.x verfügbar. Instanzen und Abonnements können bestehen bleiben.
 - Skripte und Module können die letzte eingegangene Nachricht pro Topic lokal abfragen. Die Beobachtung nutzt vorhandene Abonnements und funktioniert auch mit Binärdaten. Bestehende Instanzen bleiben verbunden und behalten ihre Einstellungen.
 
 - Unter **Spenden / Schenkung** öffnet das PayPal-Logo in jeder Instanzkonfiguration die PayPal.Me-Seite des Autors.

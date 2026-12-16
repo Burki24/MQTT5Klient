@@ -73,10 +73,37 @@ trait TopicObserver
         });
     }
 
-    private function observedEntries(): \Generator
+    /**
+     * Liest alle verfügbaren Meldungen zum Filter, auch aus der Zeit vor der Registrierung.
+     *
+     * @return list<array{Topic: string, PayloadHex: string, QoS: int, Retain: bool, ExpiresAt: int|float}>
+     */
+    public function GetTopicObserverSnapshot(string $Observer): array
+    {
+        return $this->locked(function () use ($Observer): array
+        {
+            $filter = json_decode($this->GetBuffer('TopicObservers'), true)[$Observer] ?? null;
+            if ($filter === null || $this->session()->state['phase'] !== 'online') {
+                return [];
+            }
+            $messages = [];
+            foreach (['LegacyObservations', 'ObservedMessages'] as $buffer) {
+                foreach ($this->observedEntries($buffer) as $entry) {
+                    $topic = $entry['Topic'];
+                    if (Packet::matchesValidatedFilter($topic, $filter)) {
+                        unset($entry['observers']);
+                        $messages[$topic] = $entry;
+                    }
+                }
+            }
+            return array_values($messages);
+        });
+    }
+
+    private function observedEntries(string $buffer = 'ObservedMessages'): \Generator
     {
         $now = time();
-        foreach (explode("\n", $this->GetBuffer('ObservedMessages')) as $line) {
+        foreach (explode("\n", $this->GetBuffer($buffer)) as $line) {
             if ($line !== '') {
                 $entry = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
                 if ($entry['ExpiresAt'] === 0 || $entry['ExpiresAt'] > $now) {
@@ -112,13 +139,17 @@ trait TopicObserver
                 $observers[$observer] = true;
             }
         }
-        if ($observers === []) {
-            return;
+        if ($observers !== []) {
+            $this->storeObservation('ObservedMessages', $message, $observers);
         }
+    }
 
+    private function storeObservation(string $buffer, #[\SensitiveParameter] array $message, array $observers, int $byteLimit = self::OBSERVER_BUFFER_BYTES, bool $remove = false): void
+    {
+        $topic = $message['Topic'];
         // Ein JSON-Objekt pro Zeile, immer mit Topic als erstem Feld. JSON maskiert Zeilenumbrüche.
         // So wird beim Empfang nur die betroffene Zeile ersetzt, ohne alle Nutzdaten zu dekodieren.
-        $messages = $this->GetBuffer('ObservedMessages');
+        $messages = $this->GetBuffer($buffer);
         $start = strpos($messages, "\n" . '{"Topic":' . json_encode($topic, self::OBSERVER_JSON) . ',');
         if ($start !== false) {
             $next = strpos($messages, "\n", $start + 1);
@@ -129,7 +160,7 @@ trait TopicObserver
             $remaining += 4294967296;
         }
         // Auch bei Ablauf oder Übergröße darf der frühere Wert nicht wieder sichtbar werden.
-        if ($remaining !== 0 && strlen($message['Payload']) <= 65535) {
+        if (!$remove && $remaining !== 0 && strlen($message['Payload']) <= 65535) {
             $entry = [
                 'Topic'      => $topic,
                 'PayloadHex' => bin2hex($message['Payload']),
@@ -139,16 +170,16 @@ trait TopicObserver
                 'observers'  => $observers
             ];
             $row = "\n" . json_encode($entry, self::OBSERVER_JSON);
-            if (strlen($row) <= self::OBSERVER_BUFFER_BYTES) {
+            if (strlen($row) <= $byteLimit) {
                 $messages .= $row;
             }
         }
         $offset = 0;
         $count = substr_count($messages, "\n");
-        while ($count > 1 && ($count > self::OBSERVED_LIMIT || strlen($messages) - $offset > self::OBSERVER_BUFFER_BYTES)) {
+        while ($count > 1 && ($count > self::OBSERVED_LIMIT || strlen($messages) - $offset > $byteLimit)) {
             $offset = strpos($messages, "\n", $offset + 1);
             --$count;
         }
-        $this->SetBuffer('ObservedMessages', substr($messages, $offset));
+        $this->SetBuffer($buffer, substr($messages, $offset));
     }
 }

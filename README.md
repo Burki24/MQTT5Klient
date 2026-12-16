@@ -11,6 +11,9 @@ MQTT5Klient verbindet Symcon mit einem vorhandenen lokalen oder entfernten MQTT�
 
 Skripte und Module können [empfangene Nachrichten lokal beobachten](Mqtt5Client/README.md#lokale-nachrichtenbeobachtung). Bestehende Verbindungen und Abonnements können Sie unverändert weiterverwenden.
 
+**Hinweis für bestehende Installationen**
+Die bisherige Funktion `MOSQ5_GetZigbeeBridgeTopics` ist veraltet und bleibt in der 1.x-Reihe verfügbar. Für das Update müssen Sie weder Instanzen neu anlegen noch Abonnements ändern. Neue Skripte und Module können [bereits beobachtete Nachrichten](Mqtt5Client/README.md#lokale-nachrichtenbeobachtung) je Filter lesen.
+
 ## Voraussetzungen
 
 - Symcon ab 9.0
