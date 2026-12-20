@@ -40,7 +40,7 @@ WebSocket und WSS sind im MQTT 5 Socket verfügbar. Unter Windows mit Symcon 9.0
 
 ## Entwicklung und Prüfung
 
-Die CI verwendet Symcon_ModuleCI v1.0.0. Lokal führt `php tests/run.php` Protokoll-, Sitzungs- und Transporttests mit einer unabhängigen Loopback-Gegenstelle aus. `phpunit tests/ValidateStructureTest.php` prüft die Library und ihre beiden Module.
+Die CI verwendet `Symcon_ModuleCI/php-tests@v1.0.0` und `Symcon_ModuleCI/style@v1.2.0`. Lokal führt `php tests/run.php` Protokoll-, Sitzungs- und Transporttests mit einer unabhängigen Loopback-Gegenstelle aus. `phpunit tests/ValidateStructureTest.php` prüft die Library und ihre beiden Module.
 
 ### PHP-Lastanalyse in Symcon
 

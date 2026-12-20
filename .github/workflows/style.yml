@@ -16,4 +16,4 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Run Symcon style checks
-        uses: Burki24/Symcon_ModuleCI/style@v1.0.0
+        uses: Burki24/Symcon_ModuleCI/style@v1.2.0
